@@ -1,13 +1,15 @@
 import { useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useQuery, useMutation } from "@apollo/client/react";
-import { GET_REVIEW } from "../graphql/queries";
+import { GET_DRAFT_REVIEWS, GET_REVIEW } from "../graphql/queries";
 import {
   CREATE_COMMENT,
   DELETE_COMMENT,
   DELETE_REVIEW,
+  PUBLISH_REVIEW,
   UPDATE_REVIEW,
 } from "../graphql/mutations";
+import { errorMessage } from "../lib/errorMessage";
 import { useAuth } from "../contexts/AuthContext";
 import { formatRating, ratingColor } from "../lib/rating";
 import { currentYear, formatPlaytime, snapHours } from "../lib/playtime";
@@ -55,8 +57,11 @@ interface ReviewGame {
 interface ReviewDetail {
   id: string;
   slug?: string | null;
-  rating: number;
+  /** Null only on a draft. */
+  rating: number | null;
   content: string;
+  /** Null while it is a draft, which only its author is ever sent. */
+  publishedAt?: string | null;
   createdAt: string;
   yearPlayed?: number | null;
   hoursPlayed?: number | null;
@@ -106,7 +111,10 @@ export function ReviewDetailPage() {
   };
 
   const [deleteReview, { loading: deleting }] = useMutation(DELETE_REVIEW, {
-    ...refetchOpts,
+    refetchQueries: [
+      { query: GET_REVIEW, variables: { id } },
+      { query: GET_DRAFT_REVIEWS },
+    ],
     // Evicted rather than refetched: the library is not mounted while this page is.
     update: (cache) => {
       cache.evict({ id: "ROOT_QUERY", fieldName: "games" });
@@ -122,6 +130,24 @@ export function ReviewDetailPage() {
         fieldName: "reviewSummariesByUser",
       }),
   });
+  const [publishReview, { loading: publishing, error: publishError }] =
+    useMutation(PUBLISH_REVIEW, {
+      refetchQueries: [
+        { query: GET_REVIEW, variables: { id } },
+        { query: GET_DRAFT_REVIEWS },
+      ],
+      // Everything that counts reviews now counts this one.
+      update: (cache) => {
+        for (const fieldName of [
+          "reviewSummariesByUser",
+          "recentReviews",
+          "recentReviewsCount",
+          "games",
+          "gamesCount",
+        ])
+          cache.evict({ id: "ROOT_QUERY", fieldName });
+      },
+    });
   const [deleteComment] = useMutation(DELETE_COMMENT, refetchOpts);
   const [createComment, { loading: submitting }] = useMutation(
     CREATE_COMMENT,
@@ -130,7 +156,7 @@ export function ReviewDetailPage() {
 
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [editRating, setEditRating] = useState(0);
+  const [editRating, setEditRating] = useState<number | null>(null);
   const [editContent, setEditContent] = useState("");
   const [editYear, setEditYear] = useState(currentYear());
   const [editHours, setEditHours] = useState("");
@@ -170,6 +196,7 @@ export function ReviewDetailPage() {
   }
 
   const review = data.review;
+  const isDraft = !review.publishedAt;
   const game = review.game;
   const isOwner = user?.id === review.user?.id;
   const comments = review.comments ?? [];
@@ -187,13 +214,27 @@ export function ReviewDetailPage() {
   };
 
   const editHoursNum = Number(editHours);
-  const editHoursValid =
+  const editHoursGiven =
     editHours.trim() !== "" &&
     Number.isFinite(editHoursNum) &&
     editHoursNum > 0;
+  // A draft may leave the score and the hours empty; publishing asks for them.
+  const editHoursValid = editHoursGiven || (isDraft && editHours.trim() === "");
+  const editRatingValid = editRating !== null || isDraft;
+  const canSave =
+    Boolean(editContent.trim()) && editHoursValid && editRatingValid;
+  const missingToPublish = [
+    review.rating === null && "a score",
+    review.yearPlayed == null && "the year played",
+    review.hoursPlayed == null && "hours played",
+  ].filter((field): field is string => field !== false);
+  const missingText =
+    missingToPublish.length > 1
+      ? `${missingToPublish.slice(0, -1).join(", ")} and ${missingToPublish.slice(-1).join("")}`
+      : missingToPublish.join("");
 
   const handleSave = async () => {
-    if (!editContent.trim() || !editHoursValid) return;
+    if (!canSave) return;
     await updateReview({
       variables: {
         id: review.id,
@@ -201,7 +242,7 @@ export function ReviewDetailPage() {
           rating: editRating,
           content: editContent.trim(),
           yearPlayed: editYear,
-          hoursPlayed: snapHours(editHoursNum),
+          hoursPlayed: editHoursGiven ? snapHours(editHoursNum) : null,
           platform: editPlatform || null,
           genre: editGenre.trim() || null,
           secondaryGenres: editSecondaryGenres,
@@ -286,7 +327,9 @@ export function ReviewDetailPage() {
                   {review.user?.username ?? "Unknown"}
                 </Link>
                 <p className="font-meta text-meta text-content-subtle">
-                  {timeAgo(review.createdAt)}
+                  {review.publishedAt
+                    ? timeAgo(review.publishedAt)
+                    : `Draft · started ${timeAgo(review.createdAt)}`}
                   {playtime && <span> · played {playtime}</span>}
                 </p>
                 {(review.platform ||
@@ -309,7 +352,7 @@ export function ReviewDetailPage() {
             </div>
 
             {/* Score */}
-            {!editing && (
+            {!editing && review.rating !== null && (
               <div className="flex items-baseline gap-1 shrink-0">
                 <span
                   className={`text-display font-black ${ratingColor(review.rating)}`}
@@ -319,7 +362,18 @@ export function ReviewDetailPage() {
                 <span className="text-meta text-content-subtle">/ 10</span>
               </div>
             )}
+            {!editing && review.rating === null && (
+              <span className="text-meta text-content-subtle shrink-0">
+                No score yet
+              </span>
+            )}
           </div>
+
+          {isDraft && (
+            <p className="text-meta text-content-muted bg-surface-raised border border-line-strong rounded-control px-3 py-2">
+              Draft. Only you can see this until you publish it.
+            </p>
+          )}
 
           {/* Delete confirmation */}
           {confirmDelete && (
@@ -328,8 +382,13 @@ export function ReviewDetailPage() {
                 Delete this review?
               </p>
               <Link
-                // The game's only review takes the game with it.
-                to={game?.reviewCount === 1 ? "/games" : gamePath(game)}
+                // The game's only review takes the game with it; a draft is
+                // not in the count.
+                to={
+                  game?.reviewCount === (isDraft ? 0 : 1)
+                    ? "/games"
+                    : gamePath(game)
+                }
                 onClick={() =>
                   void deleteReview({ variables: { id: review.id } })
                 }
@@ -357,6 +416,7 @@ export function ReviewDetailPage() {
                   <RatingInput
                     value={editRating}
                     onChange={setEditRating}
+                    onClear={isDraft ? () => setEditRating(null) : undefined}
                     size="sm"
                   />
                 </div>
@@ -368,6 +428,7 @@ export function ReviewDetailPage() {
                 onYearChange={setEditYear}
                 onHoursChange={setEditHours}
                 size="sm"
+                optional={isDraft}
               />
               <PlatformSelect
                 value={editPlatform}
@@ -406,7 +467,7 @@ export function ReviewDetailPage() {
                 </button>
                 <button
                   onClick={() => void handleSave()}
-                  disabled={saving || !editContent.trim() || !editHoursValid}
+                  disabled={saving || !canSave}
                   className="btn-primary text-meta py-1.5 px-3 disabled:opacity-50"
                 >
                   {saving ? "Saving…" : "Save"}
@@ -418,13 +479,34 @@ export function ReviewDetailPage() {
               <div className="prose-longform text-content">
                 <Markdown>{review.content}</Markdown>
               </div>
-              <ReactionBar reviewId={review.id} reactions={review.reactions} />
+              {!isDraft && (
+                <ReactionBar
+                  reviewId={review.id}
+                  reactions={review.reactions}
+                />
+              )}
             </div>
           )}
 
           {/* Owner actions */}
           {isOwner && !editing && !confirmDelete && (
-            <div className="flex items-center gap-3 pt-1 border-t border-line">
+            <div className="flex flex-wrap items-center gap-3 pt-1 border-t border-line">
+              {isDraft && (
+                <button
+                  onClick={() =>
+                    void publishReview({ variables: { id: review.id } })
+                  }
+                  disabled={publishing || missingToPublish.length > 0}
+                  title={
+                    missingToPublish.length > 0
+                      ? `Add ${missingText} to publish.`
+                      : undefined
+                  }
+                  className="btn-primary text-micro py-1 px-3 disabled:opacity-50"
+                >
+                  {publishing ? "Publishing…" : "Publish"}
+                </button>
+              )}
               <button
                 onClick={startEdit}
                 className="flex items-center gap-1 text-micro text-content-muted hover:text-accent-subtle-text transition-colors duration-theme"
@@ -437,101 +519,113 @@ export function ReviewDetailPage() {
               >
                 <TrashIcon /> Delete
               </button>
+              {isDraft && missingToPublish.length > 0 && (
+                <span className="text-micro text-content-subtle">
+                  Add {missingText} to publish.
+                </span>
+              )}
             </div>
           )}
-        </div>
-
-        {/* ── Comments ── */}
-        <div className="card p-card-pad space-y-4">
-          <h3 className="font-semibold text-content-body text-meta">
-            {comments.length} {comments.length === 1 ? "Comment" : "Comments"}
-          </h3>
-
-          {comments.length > 0 && (
-            <div className="space-y-4 divide-y divide-line">
-              {comments.map((comment) => (
-                <div key={comment.id} className="flex gap-3 pt-4 first:pt-0">
-                  <Link to={userPath(comment.user)} className="shrink-0">
-                    <Avatar user={comment.user} size={8} />
-                  </Link>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <Link
-                        to={userPath(comment.user)}
-                        className="text-meta font-semibold text-content hover:text-accent-subtle-text transition-colors duration-theme"
-                      >
-                        {comment.user?.username ?? "Unknown"}
-                      </Link>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="text-micro text-content-subtle">
-                          {timeAgo(comment.createdAt)}
-                        </span>
-                        {user?.id === comment.user?.id && (
-                          <button
-                            onClick={() =>
-                              void deleteComment({
-                                variables: { id: comment.id },
-                              })
-                            }
-                            className="text-content-subtle hover:text-danger-text transition-colors duration-theme"
-                            title="Delete comment"
-                          >
-                            <TrashIcon size="sm" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    <p className="text-body text-content-body mt-1">
-                      {comment.content}
-                    </p>
-                    <div className="mt-2">
-                      <ReactionBar
-                        commentId={comment.id}
-                        reactions={comment.reactions}
-                      />
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Add comment */}
-          {user ? (
-            <form
-              onSubmit={handleSubmitComment}
-              className="flex items-center gap-3 pt-2 border-t border-line"
-            >
-              <Avatar user={user} size={8} />
-              <input
-                type="text"
-                value={newComment}
-                onChange={(e) => setNewComment(e.target.value)}
-                placeholder="Add a comment…"
-                maxLength={500}
-                disabled={submitting}
-                className="flex-1 bg-surface-raised/60 border border-line-strong rounded-pill px-4 py-2 text-body text-content placeholder-content-subtle focus:outline-none focus:border-accent-border disabled:opacity-50 transition-colors duration-theme"
-              />
-              <button
-                type="submit"
-                disabled={!newComment.trim() || submitting}
-                className="px-4 py-2 bg-accent hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed text-accent-contrast text-meta font-semibold rounded-pill transition-colors duration-theme"
-              >
-                {submitting ? "…" : "Post"}
-              </button>
-            </form>
-          ) : (
-            <p className="text-meta text-content-subtle pt-2 border-t border-line">
-              <button
-                onClick={() => signIn()}
-                className="text-accent-subtle-text hover:text-accent-subtle-text transition-colors duration-theme"
-              >
-                Sign in
-              </button>{" "}
-              to leave a comment.
+          {publishError && (
+            <p className="text-danger-text text-meta">
+              {errorMessage(publishError)}
             </p>
           )}
         </div>
+
+        {/* ── Comments: a draft takes none ── */}
+        {!isDraft && (
+          <div className="card p-card-pad space-y-4">
+            <h3 className="font-semibold text-content-body text-meta">
+              {comments.length} {comments.length === 1 ? "Comment" : "Comments"}
+            </h3>
+
+            {comments.length > 0 && (
+              <div className="space-y-4 divide-y divide-line">
+                {comments.map((comment) => (
+                  <div key={comment.id} className="flex gap-3 pt-4 first:pt-0">
+                    <Link to={userPath(comment.user)} className="shrink-0">
+                      <Avatar user={comment.user} size={8} />
+                    </Link>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <Link
+                          to={userPath(comment.user)}
+                          className="text-meta font-semibold text-content hover:text-accent-subtle-text transition-colors duration-theme"
+                        >
+                          {comment.user?.username ?? "Unknown"}
+                        </Link>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-micro text-content-subtle">
+                            {timeAgo(comment.createdAt)}
+                          </span>
+                          {user?.id === comment.user?.id && (
+                            <button
+                              onClick={() =>
+                                void deleteComment({
+                                  variables: { id: comment.id },
+                                })
+                              }
+                              className="text-content-subtle hover:text-danger-text transition-colors duration-theme"
+                              title="Delete comment"
+                            >
+                              <TrashIcon size="sm" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <p className="text-body text-content-body mt-1">
+                        {comment.content}
+                      </p>
+                      <div className="mt-2">
+                        <ReactionBar
+                          commentId={comment.id}
+                          reactions={comment.reactions}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Add comment */}
+            {user ? (
+              <form
+                onSubmit={handleSubmitComment}
+                className="flex items-center gap-3 pt-2 border-t border-line"
+              >
+                <Avatar user={user} size={8} />
+                <input
+                  type="text"
+                  value={newComment}
+                  onChange={(e) => setNewComment(e.target.value)}
+                  placeholder="Add a comment…"
+                  maxLength={500}
+                  disabled={submitting}
+                  className="flex-1 bg-surface-raised/60 border border-line-strong rounded-pill px-4 py-2 text-body text-content placeholder-content-subtle focus:outline-none focus:border-accent-border disabled:opacity-50 transition-colors duration-theme"
+                />
+                <button
+                  type="submit"
+                  disabled={!newComment.trim() || submitting}
+                  className="px-4 py-2 bg-accent hover:bg-accent-hover disabled:opacity-40 disabled:cursor-not-allowed text-accent-contrast text-meta font-semibold rounded-pill transition-colors duration-theme"
+                >
+                  {submitting ? "…" : "Post"}
+                </button>
+              </form>
+            ) : (
+              <p className="text-meta text-content-subtle pt-2 border-t border-line">
+                <button
+                  onClick={() => signIn()}
+                  className="text-accent-subtle-text hover:text-accent-subtle-text transition-colors duration-theme"
+                >
+                  Sign in
+                </button>{" "}
+                to leave a comment.
+              </p>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

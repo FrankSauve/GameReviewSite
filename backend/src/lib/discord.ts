@@ -1,4 +1,4 @@
-/** The message a Discord webhook gets when a review is posted. */
+/** The message a Discord webhook gets when a review is published. */
 
 import {
   SITE_NAME,
@@ -19,7 +19,7 @@ export interface PostedReview {
   hoursPlayed: number | null;
   platform: string | null;
   genre: string | null;
-  createdAt: Date;
+  publishedAt: Date;
   game: { title: string; coverUrl: string | null };
   user: { username: string; slug: string };
 }
@@ -91,7 +91,7 @@ export function reviewWebhookPayload(
           ? { image: { url: review.game.coverUrl } }
           : {}),
         fields,
-        timestamp: review.createdAt.toISOString(),
+        timestamp: review.publishedAt.toISOString(),
       },
     ],
   };

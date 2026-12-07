@@ -1,6 +1,7 @@
 import { GraphQLError } from "graphql";
 import type { Comment } from "../generated/prisma/client.js";
 import { prisma } from "../lib/prisma.js";
+import { PUBLISHED } from "../lib/reviewDrafts.js";
 import { serializeDates } from "../lib/serialize.js";
 import { LIST_BOUNDS, clampWindow, type PageArgs } from "../lib/pagination.js";
 import { validateString } from "../lib/validate.js";
@@ -48,8 +49,10 @@ export const commentResolvers = {
     ) => {
       const authUser = requireAuth(context);
 
-      const review = await prisma.review.findUnique({
-        where: { id: input.reviewId },
+      // A draft takes no comments, its author's included: it opens when published.
+      const review = await prisma.review.findFirst({
+        where: { ...PUBLISHED, id: input.reviewId },
+        select: { id: true },
       });
       if (!review)
         throw new GraphQLError("Review not found.", {

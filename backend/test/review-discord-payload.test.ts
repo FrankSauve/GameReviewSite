@@ -16,7 +16,7 @@ function review(overrides: Partial<PostedReview> = {}): PostedReview {
     hoursPlayed: 120,
     platform: "PC",
     genre: "Soulslike",
-    createdAt: new Date("2026-10-01T12:00:00Z"),
+    publishedAt: new Date("2026-10-01T12:00:00Z"),
     game: { title: "Elden Ring", coverUrl: "https://media.rawg.io/cover.jpg" },
     user: { username: "alice", slug: "alice" },
     ...overrides,

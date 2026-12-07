@@ -93,7 +93,9 @@ model Game {
 model Review {
   id        String    @id @default(uuid())
   slug      String    @unique
-  rating    Float
+  /// Null only on a draft: the migration adds a CHECK that a published review
+  /// has one, which Prisma cannot express.
+  rating    Float?
   content   String
   yearPlayed  Int?
   hoursPlayed Float?
@@ -106,6 +108,10 @@ model Review {
   /// Up to five more genres, for filtering only: the profile never groups by
   /// them. Never repeats `genre`, ignoring case.
   secondaryGenres String[] @default([])
+  /// Null means a draft: visible to its author and to nobody else, and counted
+  /// nowhere. Set once and never cleared. Defaults to published, so only the
+  /// draft flow's explicit null makes one. See lib/reviewDrafts.ts.
+  publishedAt DateTime? @default(now())
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   userId    String
@@ -116,6 +122,7 @@ model Review {
   reactions Reaction[]
 
   @@index([userId, yearPlayed])
+  @@index([publishedAt])
 }
 
 /// A manifesto, an essay — anything that is not a review. Reached at /articles

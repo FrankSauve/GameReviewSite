@@ -184,6 +184,14 @@ export const gameResolvers = {
   },
 
   Game: {
+    viewerReview: async (parent: Game, _args: unknown, context: Context) => {
+      if (!context.user) return null;
+      const review = await prisma.review.findFirst({
+        where: { gameId: parent.id, userId: context.user.id },
+      });
+      return review ? serializeDates(review) : null;
+    },
+
     reviews: async (
       parent: Game,
       args: PageArgs,

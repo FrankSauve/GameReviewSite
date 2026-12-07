@@ -14,7 +14,8 @@ import {
 } from "../lib/exportMarkdown.js";
 
 /**
- * `GET /export/reviews.zip` — your own reviews, one markdown file each.
+ * `GET /export/reviews.zip` — your own reviews, drafts included, one markdown
+ * file each.
  *
  * Its own streaming endpoint rather than a GraphQL field, because the bounds in
  * lib/budget.ts would refuse a backlog of any size and an export is that shape
@@ -178,6 +179,7 @@ export function createExportRouter(): Router {
             genre: true,
             secondaryGenres: true,
             content: true,
+            publishedAt: true,
             game: { select: { title: true } },
           },
         });
@@ -199,6 +201,7 @@ export function createExportRouter(): Router {
               genre: review.genre,
               secondaryGenres: review.secondaryGenres,
               content: review.content,
+              draft: review.publishedAt === null,
             }),
             review.createdAt,
           );

@@ -67,6 +67,12 @@ export interface Game {
   averageRating?: number | null;
   reviewCount?: number | null;
   reviews?: Review[];
+  /** The viewer's own review, draft or not; the reviews list has no drafts. */
+  viewerReview?: {
+    id: string;
+    slug?: string | null;
+    publishedAt?: string | null;
+  } | null;
 }
 
 export const GAME_SOURCES = ["STEAM", "TGDB", "RAWG"] as const;

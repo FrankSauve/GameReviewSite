@@ -117,6 +117,11 @@ export const GET_GAME = gql`
       bannerUrl
       releaseYear
       averageRating
+      viewerReview {
+        id
+        slug
+        publishedAt
+      }
       reviews {
         id
         slug
@@ -212,6 +217,7 @@ export const GET_REVIEW = gql`
       platform
       genre
       secondaryGenres
+      publishedAt
       createdAt
       user {
         id
@@ -418,5 +424,21 @@ export const GET_USER_AWARDS = gql`
 export const GET_REACTION_USERS = gql`
   query GetReactionUsers($reviewId: ID, $commentId: ID, $emoji: String!) {
     reactionUsers(reviewId: $reviewId, commentId: $commentId, emoji: $emoji)
+  }
+`;
+
+/** The signed-in account's drafts. Only ever its own: the server has no other. */
+export const GET_DRAFT_REVIEWS = gql`
+  query GetDraftReviews {
+    draftReviews {
+      id
+      slug
+      updatedAt
+      game {
+        id
+        slug
+        title
+      }
+    }
   }
 `;

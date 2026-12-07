@@ -1,6 +1,7 @@
 import type { Prisma } from "../generated/prisma/client.js";
 import { prisma } from "./prisma.js";
 import { badInput } from "./badInput.js";
+import { PUBLISHED } from "./reviewDrafts.js";
 import { validateYearPlayed } from "./yearPlayed.js";
 
 /**
@@ -55,8 +56,9 @@ export function normalizeYearAwards(input: YearAwardsInput): YearAwardsRows {
 }
 
 /**
- * A game may be named only if the account reviewed it as played that year, or
- * it already holds one of the year's awards: a moved review never locks a year.
+ * A game may be named only if the account published a review of it as played
+ * that year, or it already holds one of the year's awards: a moved review never
+ * locks a year.
  */
 async function assertAwardable(
   tx: Prisma.TransactionClient,
@@ -68,7 +70,12 @@ async function assertAwardable(
   const inWanted = { gameId: { in: wanted } };
   const select = { gameId: true } as const;
   const reviews = await tx.review.findMany({
-    where: { userId: where.userId, yearPlayed: where.year, ...inWanted },
+    where: {
+      ...PUBLISHED,
+      userId: where.userId,
+      yearPlayed: where.year,
+      ...inWanted,
+    },
     select,
   });
   const ranks = await tx.awardRank.findMany({

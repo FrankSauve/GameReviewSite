@@ -2,7 +2,7 @@ import type { GameSource } from "../types";
 import { useId, useState } from "react";
 import { useMutation } from "@apollo/client/react";
 import { CREATE_REVIEW } from "../graphql/mutations";
-import { GET_GAME } from "../graphql/queries";
+import { GET_DRAFT_REVIEWS, GET_GAME } from "../graphql/queries";
 import { useAuth } from "../contexts/AuthContext";
 import { currentYear, snapHours } from "../lib/playtime";
 import { RatingInput } from "./RatingInput";
@@ -39,7 +39,7 @@ export function AddReviewForm({
   const { user, signIn } = useAuth();
   const bodyId = useId();
   const [content, setContent] = useState("");
-  const [rating, setRating] = useState<number>(DEFAULT_RATING);
+  const [rating, setRating] = useState<number | null>(DEFAULT_RATING);
   const [yearPlayed, setYearPlayed] = useState<number>(currentYear());
   const [hoursPlayed, setHoursPlayed] = useState("");
   const [platform, setPlatform] = useState(DEFAULT_PLATFORM);
@@ -49,10 +49,13 @@ export function AddReviewForm({
   const [createReview, { loading, error }] = useMutation<CreateReviewResult>(
     CREATE_REVIEW,
     {
-      refetchQueries:
-        "gameId" in target
+      refetchQueries: [
+        ...("gameId" in target
           ? [{ query: GET_GAME, variables: { id: target.gameId } }]
-          : [],
+          : []),
+        // Inactive unless the profile is mounted, in which case it is stale.
+        { query: GET_DRAFT_REVIEWS },
+      ],
       // The profile reads these as ReviewSummary, a separate cache entity this write does not touch.
       // Evicted rather than refetched: the library is not mounted while this form is.
       update: (cache) => {
@@ -93,11 +96,12 @@ export function AddReviewForm({
   const hours = Number(hoursPlayed);
   const hoursValid =
     hoursPlayed.trim() !== "" && Number.isFinite(hours) && hours > 0;
-  const canSubmit = content.trim() !== "" && hoursValid;
+  const hasContent = content.trim() !== "";
+  const canPublish = hasContent && hoursValid && rating !== null;
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!canSubmit) return;
+  // A draft needs only the text; anything else it has goes along with it.
+  const submit = (published: boolean) => {
+    if (!(published ? canPublish : hasContent)) return;
     void createReview({
       variables: {
         input: {
@@ -105,13 +109,20 @@ export function AddReviewForm({
           rating,
           content: content.trim(),
           yearPlayed,
-          hoursPlayed: snapHours(hours),
+          hoursPlayed: hoursValid ? snapHours(hours) : null,
           platform: platform || null,
           genre: genre.trim() || null,
           secondaryGenres,
+          // Omitted to publish, which is the server's default.
+          ...(published ? {} : { published: false }),
         },
       },
     });
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    submit(true);
   };
 
   return (
@@ -120,7 +131,11 @@ export function AddReviewForm({
         <label className="block text-body font-medium text-content-muted mb-2">
           Your Rating
         </label>
-        <RatingInput value={rating} onChange={setRating} />
+        <RatingInput
+          value={rating}
+          onChange={setRating}
+          onClear={() => setRating(null)}
+        />
       </div>
 
       <PlaytimeInput
@@ -168,13 +183,26 @@ export function AddReviewForm({
         </p>
       )}
 
-      <button
-        type="submit"
-        disabled={loading || !canSubmit}
-        className="btn-primary w-full"
-      >
-        {loading ? "Submitting…" : "Submit Review"}
-      </button>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => submit(false)}
+          disabled={loading || !hasContent}
+          className="btn-secondary flex-1"
+        >
+          Save as draft
+        </button>
+        <button
+          type="submit"
+          disabled={loading || !canPublish}
+          className="btn-primary flex-1"
+        >
+          {loading ? "Submitting…" : "Submit Review"}
+        </button>
+      </div>
+      <p className="text-micro text-content-subtle">
+        A draft is yours alone until you publish it, and needs only the text.
+      </p>
     </form>
   );
 }
