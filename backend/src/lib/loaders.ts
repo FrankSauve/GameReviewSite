@@ -43,6 +43,8 @@ export interface Loaders {
   awardRanksByKey: DataLoader<string, AwardRank[]>;
   awardCategoriesByKey: DataLoader<string, AwardCategory[]>;
   reviewsByGameId: DataLoader<string, Review[]>;
+  /** The viewer's own review of each game, draft or published. */
+  viewerReviewByGameId: DataLoader<string, Review | null>;
   communityGenresByGameId: DataLoader<string, CommunityGenres>;
   commentsByReviewId: DataLoader<string, Comment[]>;
   /** Aggregates, so a count or an average never loads the rows it summarises. */
@@ -229,6 +231,15 @@ export function createLoaders(viewerId: string | null): Loaders {
         take: LIST_BOUNDS.nested.max * gameIds.length,
       });
       return groupBy(reviews, (r) => r.gameId, gameIds);
+    }),
+
+    viewerReviewByGameId: new DataLoader(async (gameIds) => {
+      if (!viewerId) return gameIds.map(() => null);
+      const reviews = await prisma.review.findMany({
+        where: { userId: viewerId, gameId: { in: [...gameIds] } },
+      });
+      const byGame = new Map(reviews.map((r) => [r.gameId, r]));
+      return gameIds.map((id) => byGame.get(id) ?? null);
     }),
 
     // Counts, never a capped sample of rows: a cap ranks a much-reviewed game

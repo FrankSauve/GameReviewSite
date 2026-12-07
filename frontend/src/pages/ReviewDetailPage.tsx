@@ -10,6 +10,7 @@ import {
   UPDATE_REVIEW,
 } from "../graphql/mutations";
 import { errorMessage } from "../lib/errorMessage";
+import { missingToPublish } from "../lib/reviewDrafts";
 import { useAuth } from "../contexts/AuthContext";
 import { formatRating, ratingColor } from "../lib/rating";
 import { currentYear, formatPlaytime, snapHours } from "../lib/playtime";
@@ -219,17 +220,7 @@ export function ReviewDetailPage() {
   const editRatingValid = editRating !== null || isDraft;
   const canSave =
     Boolean(editContent.trim()) && editHoursValid && editRatingValid;
-  // Mirrors requirePublishable in backend/src/lib/reviewDrafts.ts, which is
-  // authoritative.
-  const missingToPublish = [
-    review.rating === null && "a score",
-    review.yearPlayed == null && "the year played",
-    review.hoursPlayed == null && "hours played",
-  ].filter((field): field is string => field !== false);
-  const missingText =
-    missingToPublish.length > 1
-      ? `${missingToPublish.slice(0, -1).join(", ")} and ${missingToPublish.slice(-1).join("")}`
-      : missingToPublish.join("");
+  const missingText = missingToPublish(review);
 
   const handleSave = async () => {
     if (!canSave) return;
@@ -494,9 +485,9 @@ export function ReviewDetailPage() {
                   onClick={() =>
                     void publishReview({ variables: { id: review.id } })
                   }
-                  disabled={publishing || missingToPublish.length > 0}
+                  disabled={publishing || missingText !== null}
                   title={
-                    missingToPublish.length > 0
+                    missingText !== null
                       ? `Add ${missingText} to publish.`
                       : undefined
                   }
@@ -517,7 +508,7 @@ export function ReviewDetailPage() {
               >
                 <TrashIcon /> Delete
               </button>
-              {isDraft && missingToPublish.length > 0 && (
+              {isDraft && missingText !== null && (
                 <span className="text-micro text-content-subtle">
                   Add {missingText} to publish.
                 </span>

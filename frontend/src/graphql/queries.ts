@@ -129,6 +129,7 @@ export const GET_GAME = gql`
         content
         yearPlayed
         hoursPlayed
+        publishedAt
         createdAt
         user {
           id
@@ -168,6 +169,7 @@ export const GET_RECENT_REVIEWS = gql`
       content
       yearPlayed
       hoursPlayed
+      publishedAt
       createdAt
       user {
         id

@@ -44,6 +44,8 @@ export interface Review {
   genre?: string | null;
   /** Filtered by on the profile, never grouped by. */
   secondaryGenres?: string[];
+  /** Null only on a draft, which no list carries. */
+  publishedAt?: string | null;
   createdAt: string;
   user?: User | null;
   game?: GameSnippet | null;

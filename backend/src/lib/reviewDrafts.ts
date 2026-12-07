@@ -32,7 +32,8 @@ export type Publishable<T extends Scorable> = T & {
 /**
  * A draft may leave these empty; publishing may not. The table only enforces
  * the rating, because reviews imported before playtime are published without
- * hours. Authoritative; `missingToPublish` in ReviewDetailPage.tsx mirrors it.
+ * hours. Authoritative; publishReview's write and `missingToPublish` in
+ * frontend/src/lib/reviewDrafts.ts mirror it.
  */
 export function requirePublishable<T extends Scorable>(
   review: T,

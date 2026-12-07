@@ -364,16 +364,13 @@ export const reviewResolvers = {
         where: { id: existing.id, ...(clears ? { publishedAt: null } : {}) },
         data,
       });
+      const review = await findReview(existing.id);
       if (count === 0 && clears)
         throw badInput("A published review must keep its score fields.");
-      const review = await findReview(existing.id);
       return serializeDates(review);
     },
 
-    /**
-     * One way: a published review never goes back to being a draft, so other
-     * people's comments never vanish and Discord hears about it once.
-     */
+    /** One way: a published review never goes back to being a draft. */
     publishReview: async (
       _parent: unknown,
       { id }: { id: string },
@@ -389,6 +386,7 @@ export const reviewResolvers = {
         where: {
           id: existing.id,
           publishedAt: null,
+          // requirePublishable's fields; it is authoritative.
           rating: { not: null },
           yearPlayed: { not: null },
           hoursPlayed: { not: null },
@@ -396,7 +394,11 @@ export const reviewResolvers = {
         data: { publishedAt: new Date() },
       });
       const review = await findReview(existing.id);
-      if (!review.publishedAt) requirePublishable(review);
+      if (!review.publishedAt) {
+        requirePublishable(review);
+        // Completed by an edit after the write missed it.
+        throw badInput("The review changed while publishing; try again.");
+      }
       const game =
         count === 1 && (await context.loaders.gameById.load(review.gameId));
       if (game && review.publishedAt)

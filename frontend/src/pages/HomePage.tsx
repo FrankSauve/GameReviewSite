@@ -126,7 +126,7 @@ function ReviewFeedCard({ review }: { review: Review }) {
             </Link>
             <span className="text-meta text-content-subtle ml-auto shrink-0">
               {formatPlaytime(review.yearPlayed, review.hoursPlayed) ??
-                timeAgo(review.createdAt)}
+                timeAgo(review.publishedAt ?? review.createdAt)}
             </span>
           </div>
         </div>

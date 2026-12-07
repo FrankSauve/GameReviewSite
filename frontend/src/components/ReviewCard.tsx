@@ -119,7 +119,7 @@ export function ReviewCard({ review, gameId, last = false }: ReviewCardProps) {
                 {review.user?.username ?? "Unknown"}
               </Link>
               <p className="text-meta text-content-muted">
-                {timeAgo(review.createdAt)}
+                {timeAgo(review.publishedAt ?? review.createdAt)}
               </p>{" "}
             </div>
           </div>
