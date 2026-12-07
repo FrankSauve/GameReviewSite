@@ -30,8 +30,9 @@ export type Publishable<T extends Scorable> = T & {
 };
 
 /**
- * A draft may leave these empty; publishing may not. The table only enforces the
- * rating, because reviews imported before playtime existed are published without hours.
+ * A draft may leave these empty; publishing may not. The table only enforces
+ * the rating, because reviews imported before playtime are published without
+ * hours. Authoritative; `missingToPublish` in ReviewDetailPage.tsx mirrors it.
  */
 export function requirePublishable<T extends Scorable>(
   review: T,
@@ -48,4 +49,17 @@ export function requirePublishable<T extends Scorable>(
   const list = missing.length ? `${missing.join(", ")} and ${last}` : last;
   const verb = missing.length ? "are" : "is";
   throw badInput(`${list} ${verb} required to publish a review.`);
+}
+
+/** An explicit null clears a score field, which only a draft may do. */
+export function clearable<T>(
+  value: T | null,
+  existing: { publishedAt: Date | null },
+  field: string,
+  validate: (value: T) => number,
+): number | null {
+  if (value !== null) return validate(value);
+  if (existing.publishedAt)
+    throw badInput(`A published review must keep its ${field}.`);
+  return null;
 }

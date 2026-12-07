@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useQuery, useMutation } from "@apollo/client/react";
-import { GET_DRAFT_REVIEWS, GET_REVIEW } from "../graphql/queries";
+import { GET_REVIEW } from "../graphql/queries";
 import {
   CREATE_COMMENT,
   DELETE_COMMENT,
@@ -111,31 +111,26 @@ export function ReviewDetailPage() {
   };
 
   const [deleteReview, { loading: deleting }] = useMutation(DELETE_REVIEW, {
-    refetchQueries: [
-      { query: GET_REVIEW, variables: { id } },
-      { query: GET_DRAFT_REVIEWS },
-    ],
+    ...refetchOpts,
     // Evicted rather than refetched: the library is not mounted while this page is.
     update: (cache) => {
       cache.evict({ id: "ROOT_QUERY", fieldName: "games" });
       cache.evict({ id: "ROOT_QUERY", fieldName: "gamesCount" });
+      cache.evict({ id: "ROOT_QUERY", fieldName: "draftReviews" });
     },
   });
   const [updateReview, { loading: saving }] = useMutation(UPDATE_REVIEW, {
     ...refetchOpts,
-    // The profile reads these as ReviewSummary, a separate cache entity this write does not touch.
-    update: (cache) =>
-      void cache.evict({
-        id: "ROOT_QUERY",
-        fieldName: "reviewSummariesByUser",
-      }),
+    // The profile reads these as ReviewSummary, a separate cache entity this
+    // write does not touch; its drafts list is ordered by the last edit.
+    update: (cache) => {
+      for (const fieldName of ["reviewSummariesByUser", "draftReviews"])
+        cache.evict({ id: "ROOT_QUERY", fieldName });
+    },
   });
   const [publishReview, { loading: publishing, error: publishError }] =
     useMutation(PUBLISH_REVIEW, {
-      refetchQueries: [
-        { query: GET_REVIEW, variables: { id } },
-        { query: GET_DRAFT_REVIEWS },
-      ],
+      ...refetchOpts,
       // Everything that counts reviews now counts this one.
       update: (cache) => {
         for (const fieldName of [
@@ -144,6 +139,7 @@ export function ReviewDetailPage() {
           "recentReviewsCount",
           "games",
           "gamesCount",
+          "draftReviews",
         ])
           cache.evict({ id: "ROOT_QUERY", fieldName });
       },
@@ -223,6 +219,8 @@ export function ReviewDetailPage() {
   const editRatingValid = editRating !== null || isDraft;
   const canSave =
     Boolean(editContent.trim()) && editHoursValid && editRatingValid;
+  // Mirrors requirePublishable in backend/src/lib/reviewDrafts.ts, which is
+  // authoritative.
   const missingToPublish = [
     review.rating === null && "a score",
     review.yearPlayed == null && "the year played",

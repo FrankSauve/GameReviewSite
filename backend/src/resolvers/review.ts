@@ -23,6 +23,7 @@ import { validateGenre, validateSecondaryGenres } from "../lib/labels.js";
 import { notifyReviewPosted } from "../lib/discord.js";
 import {
   PUBLISHED,
+  clearable,
   requirePublishable,
   visibleTo,
 } from "../lib/reviewDrafts.js";
@@ -124,19 +125,6 @@ const NEWEST_FIRST: Prisma.ReviewOrderByWithRelationInput[] = ORDER_BY.RECENT;
 /** Prisma's Date would reach a String field as epoch milliseconds. */
 const publishedAt = (parent: Pick<Review, "publishedAt">) =>
   parent.publishedAt?.toISOString() ?? null;
-
-/** An explicit null clears a score field, which only a draft may do. */
-function clearable<T>(
-  value: T | null,
-  existing: Review,
-  field: string,
-  validate: (value: T) => number,
-): number | null {
-  if (value !== null) return validate(value);
-  if (existing.publishedAt)
-    throw badInput(`A published review must keep its ${field}.`);
-  return null;
-}
 
 export const reviewResolvers = {
   Query: {
@@ -366,10 +354,19 @@ export const reviewResolvers = {
             : (input.secondaryGenres ?? []),
           data.genre === undefined ? existing.genre : data.genre,
         );
-      const review = await prisma.review.update({
-        where: { id: existing.id },
+      const clears =
+        data.rating === null ||
+        data.yearPlayed === null ||
+        data.hoursPlayed === null;
+      // A clear re-checks the draft in the write: a publish since the read
+      // must not leave a published review unscored.
+      const { count } = await prisma.review.updateMany({
+        where: { id: existing.id, ...(clears ? { publishedAt: null } : {}) },
         data,
       });
+      if (count === 0 && clears)
+        throw badInput("A published review must keep its score fields.");
+      const review = await findReview(existing.id);
       return serializeDates(review);
     },
 
@@ -398,12 +395,11 @@ export const reviewResolvers = {
         },
         data: { publishedAt: new Date() },
       });
-      const { game, ...review } = await prisma.review.findUniqueOrThrow({
-        where: { id: existing.id },
-        include: { game: true },
-      });
+      const review = await findReview(existing.id);
       if (!review.publishedAt) requirePublishable(review);
-      if (count === 1 && review.publishedAt)
+      const game =
+        count === 1 && (await context.loaders.gameById.load(review.gameId));
+      if (game && review.publishedAt)
         void notifyReviewPosted(
           {
             ...requirePublishable(review),
@@ -493,6 +489,16 @@ export const reviewResolvers = {
     ) => budget.charge(await loaders.reactionsByReviewId.load(parent.id)),
   },
 };
+
+/** A review deleted since its ownership was checked is not found, not a crash. */
+async function findReview(id: string) {
+  const review = await prisma.review.findUnique({ where: { id } });
+  if (!review)
+    throw new GraphQLError("Review not found.", {
+      extensions: { code: "NOT_FOUND" },
+    });
+  return review;
+}
 
 async function requireOwnership(
   reviewId: string,

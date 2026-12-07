@@ -2,7 +2,7 @@ import type { GameSource } from "../types";
 import { useId, useState } from "react";
 import { useMutation } from "@apollo/client/react";
 import { CREATE_REVIEW } from "../graphql/mutations";
-import { GET_DRAFT_REVIEWS, GET_GAME } from "../graphql/queries";
+import { GET_GAME } from "../graphql/queries";
 import { useAuth } from "../contexts/AuthContext";
 import { currentYear, snapHours } from "../lib/playtime";
 import { RatingInput } from "./RatingInput";
@@ -49,13 +49,10 @@ export function AddReviewForm({
   const [createReview, { loading, error }] = useMutation<CreateReviewResult>(
     CREATE_REVIEW,
     {
-      refetchQueries: [
-        ...("gameId" in target
+      refetchQueries:
+        "gameId" in target
           ? [{ query: GET_GAME, variables: { id: target.gameId } }]
-          : []),
-        // Inactive unless the profile is mounted, in which case it is stale.
-        { query: GET_DRAFT_REVIEWS },
-      ],
+          : [],
       // The profile reads these as ReviewSummary, a separate cache entity this write does not touch.
       // Evicted rather than refetched: the library is not mounted while this form is.
       update: (cache) => {
@@ -63,6 +60,7 @@ export function AddReviewForm({
           "reviewSummariesByUser",
           "games",
           "gamesCount",
+          "draftReviews",
         ])
           cache.evict({ id: "ROOT_QUERY", fieldName });
       },
@@ -98,10 +96,11 @@ export function AddReviewForm({
     hoursPlayed.trim() !== "" && Number.isFinite(hours) && hours > 0;
   const hasContent = content.trim() !== "";
   const canPublish = hasContent && hoursValid && rating !== null;
+  // A draft needs only the text, but hours it does give must be valid.
+  const canDraft = hasContent && (hoursPlayed.trim() === "" || hoursValid);
 
-  // A draft needs only the text; anything else it has goes along with it.
   const submit = (published: boolean) => {
-    if (!(published ? canPublish : hasContent)) return;
+    if (!(published ? canPublish : canDraft)) return;
     void createReview({
       variables: {
         input: {
@@ -187,7 +186,7 @@ export function AddReviewForm({
         <button
           type="button"
           onClick={() => submit(false)}
-          disabled={loading || !hasContent}
+          disabled={loading || !canDraft}
           className="btn-secondary flex-1"
         >
           Save as draft

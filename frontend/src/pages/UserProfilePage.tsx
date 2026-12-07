@@ -59,15 +59,15 @@ export function UserProfilePage({ tab = "year" }: UserProfilePageProps) {
     partial,
   } = useReviewSummaries(id, ORDER_FOR[grouping]);
 
+  // Always the signed-in account's own, so it is fetched on that profile only.
+  const { data: draftData } = useQuery<{ draftReviews: DraftReview[] }>(
+    GET_DRAFT_REVIEWS,
+    { skip: !me || !isKeyOf(me, id) },
+  );
+
   // While another view of the same profile loads, the header and tabs stay up
   // from the last result, so focus and a bio draft survive; only the list
   // waits. The header's totals don't depend on the ordering.
-  // Always the signed-in account's own, so it is shown on that profile only.
-  const { data: draftData } = useQuery<{ draftReviews: DraftReview[] }>(
-    GET_DRAFT_REVIEWS,
-    { skip: !me },
-  );
-
   const prevUser = previousData?.user;
   const data =
     fresh ?? (prevUser && isKeyOf(prevUser, id) ? previousData : undefined);

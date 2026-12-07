@@ -29,7 +29,7 @@ export interface GameFilter {
 
 /**
  * A game whose only reviews are drafts is left out, or the library would show
- * that somebody is writing about it.
+ * that somebody is writing about it. `PUBLISHED` in lib/reviewDrafts.ts is authoritative.
  */
 const NOT_ONLY_DRAFTS = Prisma.sql`(
   EXISTS (

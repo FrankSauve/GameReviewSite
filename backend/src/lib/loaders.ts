@@ -248,6 +248,7 @@ export function createLoaders(viewerId: string | null): Loaders {
           SELECT "gameId", value, count(*)::int AS count
           FROM "Review", unnest("secondaryGenres") AS value
           WHERE "gameId" IN (${Prisma.join([...gameIds])})
+            -- PUBLISHED in lib/reviewDrafts.ts, which is authoritative.
             AND "publishedAt" IS NOT NULL
           GROUP BY "gameId", value
         `,
