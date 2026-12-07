@@ -48,13 +48,23 @@
       "groupName": "all non-major (not npm)"
     },
     {
-      "description": "An action's SHA pin is only worth something if a moved tag is read before it lands. Never automerged.",
+      "description": "An action's SHA pin is only worth something if a moved tag is read before it lands. Never automerged, apart from GitHub's own actions below.",
       "matchManagers": ["github-actions"],
       "matchDepTypes": ["action", "workflow"],
+      "matchPackageNames": ["!actions/**"],
       "matchUpdateTypes": ["digest"],
       "groupName": "github actions digests",
       "automerge": false,
       "addLabels": ["needs-review"]
+    },
+    {
+      "description": "GitHub's own actions automerge. Their own group: a group automerges only if every update in it may, so sharing one with third-party actions would hold them back.",
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["action", "workflow"],
+      "matchPackageNames": ["actions/**"],
+      "matchUpdateTypes": ["digest"],
+      "groupName": "github-owned actions digests",
+      "automerge": true
     },
     {
       "description": "Majors are read by a human. They are where renames, dropped Node versions and changed defaults live. Each one is a migration, so it waits on the dependency dashboard until someone ticks it, rather than opening a PR that fails until the migration is written.",
