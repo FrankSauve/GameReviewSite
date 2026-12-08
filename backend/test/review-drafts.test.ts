@@ -141,6 +141,31 @@ describe("writing a draft", () => {
   });
 });
 
+describe("saving a draft that already exists", () => {
+  it("updates it, so a lost reply or a second tab does not wedge the writer", async () => {
+    const gameId = await seedGame();
+    const first = await draft(gameId);
+    const again = await draft(gameId, ", rating: 6");
+    expect(again.id).toBe(first.id);
+    expect(again.rating).toBe(6);
+    expect(await prisma.review.count()).toBe(1);
+  });
+
+  it("still refuses a second review once the first is published", async () => {
+    const gameId = await seedGame();
+    const { id } = await draft(gameId, `, rating: 9, ${PLAYTIME_INPUT}`);
+    await publish(id);
+    const res = await authedQuery(
+      app,
+      `mutation { createReview(input: { gameId: "${gameId}", content: "More.", published: false }) { id } }`,
+      ALICE,
+    );
+    expect(res.errors?.[0]?.message).toBe(
+      "You have already reviewed this game.",
+    );
+  });
+});
+
 describe("who sees a draft", () => {
   let gameId: string;
   let created: Created;

@@ -10,7 +10,7 @@ import {
 import { GET_GAME } from "../graphql/queries";
 import { useAuth } from "../contexts/AuthContext";
 import { useAutosave } from "../hooks/useAutosave";
-import { OUTLIVES_PAGE, type Save } from "../lib/autosave";
+import { outlivingPage, type Save } from "../lib/autosave";
 import { currentYear, snapHours } from "../lib/playtime";
 import { RatingInput } from "./RatingInput";
 import { PlaytimeInput } from "./PlaytimeInput";
@@ -112,7 +112,7 @@ export function AddReviewForm({
   };
 
   const saveDraft: Save<ReviewFields> = async (input, urgent) => {
-    const context = urgent ? { context: OUTLIVES_PAGE } : {};
+    const context = urgent ? outlivingPage(input) : {};
     const saved = draft.current;
     if (saved) {
       await client.mutate({
@@ -216,6 +216,9 @@ export function AddReviewForm({
   };
 
   const status = autosave.status;
+  // Nothing saves while this holds, whatever the last save said.
+  const blocked =
+    hasContent && !canDraft ? "hours must be a number above 0" : null;
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
@@ -277,15 +280,17 @@ export function AddReviewForm({
 
       <p
         aria-live="polite"
-        className={`text-micro ${status.kind === "error" ? "text-danger-text" : "text-content-subtle"}`}
+        className={`text-micro ${blocked || status.kind === "error" ? "text-danger-text" : "text-content-subtle"}`}
       >
-        {status.kind === "saving"
-          ? "Saving draft…"
-          : status.kind === "saved"
-            ? "Draft saved. Only you can see it until you publish."
-            : status.kind === "error"
-              ? `Couldn't save the draft: ${status.message}`
-              : "Saved as a draft while you write. Only you can see it until you publish."}
+        {blocked
+          ? `Not saving: ${blocked}.`
+          : status.kind === "saving"
+            ? "Saving draft…"
+            : status.kind === "saved"
+              ? "Draft saved. Only you can see it until you publish."
+              : status.kind === "error"
+                ? `Couldn't save the draft: ${status.message}`
+                : "Saved as a draft while you write. Only you can see it until you publish."}
       </p>
 
       <button

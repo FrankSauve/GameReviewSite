@@ -11,7 +11,7 @@ import {
 } from "../graphql/mutations";
 import { errorMessage } from "../lib/errorMessage";
 import { useAutosave } from "../hooks/useAutosave";
-import { OUTLIVES_PAGE, type AutosaveStatus } from "../lib/autosave";
+import { outlivingPage, type AutosaveStatus } from "../lib/autosave";
 import { missingToPublish } from "../lib/reviewDrafts";
 import { useAuth } from "../contexts/AuthContext";
 import { formatRating, ratingColor } from "../lib/rating";
@@ -182,10 +182,13 @@ export function ReviewDetailPage() {
     secondaryGenres: editSecondaryGenres,
   };
   // A draft saves itself while it is edited; a published review only when asked.
-  const draftSavable =
-    Boolean(editContent.trim()) && (editHoursGiven || editHours.trim() === "");
+  const editBlocked = !editContent.trim()
+    ? "a draft needs some text"
+    : editHoursGiven || editHours.trim() === ""
+      ? null
+      : "hours must be a number above 0";
   const autosave = useAutosave(
-    draftId && editing && draftSavable ? editFields : null,
+    draftId && editing && !editBlocked ? editFields : null,
     async (input, urgent) => {
       if (!draftId) return;
       await client.mutate({
@@ -193,7 +196,7 @@ export function ReviewDetailPage() {
         variables: { id: draftId, input },
         update: (cache) =>
           void cache.evict({ id: "ROOT_QUERY", fieldName: "draftReviews" }),
-        ...(urgent ? { context: OUTLIVES_PAGE } : {}),
+        ...(urgent ? outlivingPage(input) : {}),
       });
     },
     Boolean(draftId) && editing,
@@ -472,7 +475,7 @@ export function ReviewDetailPage() {
               />
               {isDraft ? (
                 <div className="flex items-center gap-3 justify-end">
-                  <DraftStatus status={autosave.status} />
+                  <DraftStatus status={autosave.status} blocked={editBlocked} />
                   <button
                     onClick={() => void handleDone()}
                     disabled={!canSave || autosave.status.kind === "saving"}
@@ -656,19 +659,28 @@ export function ReviewDetailPage() {
   );
 }
 
-function DraftStatus({ status }: { status: AutosaveStatus }) {
+function DraftStatus({
+  status,
+  blocked,
+}: {
+  status: AutosaveStatus;
+  /** Why nothing is saving now, which outranks whatever the last save said. */
+  blocked: string | null;
+}) {
   return (
     <span
       aria-live="polite"
-      className={`text-micro ${status.kind === "error" ? "text-danger-text" : "text-content-subtle"}`}
+      className={`text-micro ${blocked || status.kind === "error" ? "text-danger-text" : "text-content-subtle"}`}
     >
-      {status.kind === "saving"
-        ? "Saving…"
-        : status.kind === "saved"
-          ? "Saved"
-          : status.kind === "error"
-            ? `Couldn't save: ${status.message}`
-            : "Saves as you type"}
+      {blocked
+        ? `Not saving: ${blocked}.`
+        : status.kind === "saving"
+          ? "Saving…"
+          : status.kind === "saved"
+            ? "Saved"
+            : status.kind === "error"
+              ? `Couldn't save: ${status.message}`
+              : "Saves as you type"}
     </span>
   );
 }

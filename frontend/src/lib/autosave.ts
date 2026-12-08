@@ -1,5 +1,18 @@
-/** Apollo context for a save sent as the page goes away: the browser finishes it alone. */
-export const OUTLIVES_PAGE = { fetchOptions: { keepalive: true } };
+/** Browsers refuse a `keepalive` body over 64 KiB; this leaves room for the query. */
+const KEEPALIVE_INPUT_MAX = 60_000;
+
+/**
+ * Apollo options for a save sent as the page goes away, which the browser then
+ * finishes alone. Too big for that, it goes as an ordinary request instead.
+ */
+export function outlivingPage(input: unknown): {
+  context?: { fetchOptions: { keepalive: true } };
+} {
+  const size = new TextEncoder().encode(JSON.stringify(input)).length;
+  return size <= KEEPALIVE_INPUT_MAX
+    ? { context: { fetchOptions: { keepalive: true } } }
+    : {};
+}
 
 export type AutosaveStatus =
   | { kind: "idle" }
@@ -14,9 +27,8 @@ export type AutosaveStatus =
 export type Save<T> = (value: T, urgent: boolean) => Promise<void>;
 
 /**
- * Debounces saves and runs them one at a time, so the first save, which creates
- * the draft, is finished before any update names it. Only the latest value
- * waiting behind a save in flight is kept; one already saved is skipped.
+ * Debounced, and one save at a time, so the save that creates a draft finishes
+ * before any update names it.
  */
 export class Autosaver<T> {
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -47,8 +59,11 @@ export class Autosaver<T> {
     if (this.stopped) return;
     const key = JSON.stringify(value);
     if (key === this.savedKey && !this.running) {
+      // Back to what is stored, which also settles an earlier failure.
       this.pending = null;
+      this.failed = false;
       this.clearTimer();
+      this.onStatus({ kind: "saved" });
       return;
     }
     this.pending = { value, key };
@@ -80,7 +95,10 @@ export class Autosaver<T> {
     const next = this.pending;
     if (!next || this.stopped) return;
     this.pending = null;
-    if (next.key === this.savedKey) return;
+    if (next.key === this.savedKey) {
+      this.onStatus({ kind: "saved" });
+      return;
+    }
 
     this.onStatus({ kind: "saving" });
     this.running = (async () => {

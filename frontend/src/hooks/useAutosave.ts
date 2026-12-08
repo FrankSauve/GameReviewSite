@@ -10,15 +10,13 @@ export interface Autosave {
   flush: () => Promise<boolean>;
   /** Pauses autosaving, as publishing does, and waits out a save in flight. */
   stop: () => Promise<void>;
-  /** After a publish that failed, so the edits that fix it are kept too. */
+  /** After a publish that failed: queues the current value again. */
   resume: () => void;
 }
 
 /**
- * Saves `value` a moment after it stops changing, again when the component
- * unmounts, and as the page is hidden, which is the last chance a closing tab
- * or a backgrounded phone gives. A null value is one not worth saving yet.
- * Whatever `value` is when `enabled` turns on is taken as already saved.
+ * Saves a non-null `value` once it settles, on unmount, and whenever the page is
+ * hidden. Its value when `enabled` turns on is taken as already saved.
  */
 export function useAutosave<T>(
   value: T | null,
@@ -56,11 +54,17 @@ export function useAutosave<T>(
     if (current !== null) saver.schedule(current);
   }, [key, enabled, saver]);
 
+  // A backgrounded phone may discard the tab without a pagehide.
   useEffect(() => {
     const onHide = () => void saver.flush(true);
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") onHide();
+    };
     window.addEventListener("pagehide", onHide);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       window.removeEventListener("pagehide", onHide);
+      document.removeEventListener("visibilitychange", onVisibility);
       void saver.flush(true);
     };
   }, [saver]);
@@ -69,6 +73,10 @@ export function useAutosave<T>(
     status,
     flush: () => saver.flush(),
     stop: () => saver.stop(),
-    resume: () => saver.resume(),
+    // What stop dropped is queued again: it may be all there is of the text.
+    resume: () => {
+      saver.resume();
+      if (valueRef.current !== null) saver.schedule(valueRef.current);
+    },
   };
 }

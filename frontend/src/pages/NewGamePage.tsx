@@ -100,7 +100,9 @@ export function NewGamePage() {
           <p className="text-meta text-content-subtle mb-4">
             The game joins the library with your review.
           </p>
+          {/* Keyed, so a draft started for one game never follows to the next. */}
           <AddReviewForm
+            key={`${preview.source}:${preview.externalId}`}
             target={{ source: preview.source, externalId: preview.externalId }}
             gameGenres={preview.genres}
             onSuccess={(game) =>

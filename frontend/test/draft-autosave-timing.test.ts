@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Autosaver, type AutosaveStatus } from "../src/lib/autosave";
+import {
+  Autosaver,
+  outlivingPage,
+  type AutosaveStatus,
+} from "../src/lib/autosave";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -99,6 +103,36 @@ describe("saving a draft as it is written", () => {
     expect(statuses.at(-1)).toEqual({ kind: "saved" });
   });
 
+  it("says saved, not saving, when an edit made during a save is undone", async () => {
+    const { save, pending } = manualSave();
+    const { instance, statuses } = saver(save);
+    instance.schedule("b");
+    await vi.advanceTimersByTimeAsync(DELAY);
+    instance.schedule("bc");
+    instance.schedule("b");
+    pending[0]?.resolve();
+    await vi.advanceTimersByTimeAsync(DELAY);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(statuses.at(-1)).toEqual({ kind: "saved" });
+  });
+
+  it("counts a failure as settled once the text is back to what is stored", async () => {
+    let fail = false;
+    const save = vi.fn(() =>
+      fail ? Promise.reject(new Error("offline")) : Promise.resolve(),
+    );
+    const { instance, statuses } = saver(save);
+    instance.schedule("a");
+    await instance.flush();
+    fail = true;
+    instance.schedule("ab");
+    expect(await instance.flush()).toBe(false);
+
+    instance.schedule("a");
+    expect(await instance.flush()).toBe(true);
+    expect(statuses.at(-1)).toEqual({ kind: "saved" });
+  });
+
   it("saves nothing once stopped for a publish, until resumed", async () => {
     const save = vi.fn(() => Promise.resolve());
     const { instance } = saver(save);
@@ -113,5 +147,18 @@ describe("saving a draft as it is written", () => {
     instance.schedule("after");
     await instance.flush();
     expect(save).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a save sent as the page goes away", () => {
+  it("asks the browser to finish it", () => {
+    expect(outlivingPage({ content: "short" })).toEqual({
+      context: { fetchOptions: { keepalive: true } },
+    });
+  });
+
+  it("goes as an ordinary request when too big for keepalive", () => {
+    // 20000 characters is the review limit; three bytes each in UTF-8.
+    expect(outlivingPage({ content: "語".repeat(20000) })).toEqual({});
   });
 });
