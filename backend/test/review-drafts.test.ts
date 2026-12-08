@@ -197,9 +197,7 @@ describe("who sees a draft", () => {
       reviewSummariesByUser: unknown[];
       user: { reviewCount: number; averageRating: number | null };
       game: { reviewCount: number; averageRating: number | null };
-      games: unknown[];
-      gamesCount: number;
-      searchGames: unknown[];
+      reviewed: unknown[];
     }>(
       app,
       `{
@@ -209,9 +207,7 @@ describe("who sees a draft", () => {
         reviewSummariesByUser(userId: "alice") { id }
         user(id: "alice") { reviewCount averageRating }
         game(id: "${gameId}") { reviewCount averageRating }
-        games { id }
-        gamesCount
-        searchGames(query: "Hollow") { id }
+        reviewed: games(reviewedBy: "alice") { id }
       }`,
       ALICE,
     );
@@ -223,10 +219,35 @@ describe("who sees a draft", () => {
       reviewSummariesByUser: [],
       user: { reviewCount: 0, averageRating: null },
       game: { reviewCount: 0, averageRating: null },
-      games: [],
-      gamesCount: 0,
-      searchGames: [],
+      reviewed: [],
     });
+  });
+
+  it("leaves its game findable, unrated, so someone else can review it too", async () => {
+    const res = await publicQuery<{
+      games: { id: string; reviewCount: number; averageRating: null }[];
+      gamesCount: number;
+      searchGames: { id: string }[];
+    }>(
+      app,
+      `{
+        games { id reviewCount averageRating }
+        gamesCount
+        searchGames(query: "Hollow Kn") { id }
+      }`,
+    );
+    expect(res.data).toEqual({
+      games: [{ id: gameId, reviewCount: 0, averageRating: null }],
+      gamesCount: 1,
+      searchGames: [{ id: gameId }],
+    });
+
+    const theirs = await authedQuery(
+      app,
+      `mutation { createReview(input: { gameId: "${gameId}", content: "Mine too.", published: false }) { id } }`,
+      BOB,
+    );
+    expect(theirs.errors).toBeUndefined();
   });
 
   it("is listed among its author's drafts and nobody else's", async () => {

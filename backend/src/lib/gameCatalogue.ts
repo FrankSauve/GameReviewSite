@@ -28,18 +28,11 @@ export interface GameFilter {
 }
 
 /**
- * Only drafts keep a game out of the listing; search and its page still reach
- * it. `PUBLISHED` in lib/reviewDrafts.ts is authoritative.
+ * A game with only a draft is listed, unrated, so others can find and review it.
+ * Its stats count published reviews only: `PUBLISHED` in lib/reviewDrafts.ts.
  */
-const NOT_ONLY_DRAFTS = Prisma.sql`(
-  EXISTS (
-    SELECT 1 FROM "Review" rp
-    WHERE rp."gameId" = g.id AND rp."publishedAt" IS NOT NULL
-  ) OR NOT EXISTS (SELECT 1 FROM "Review" rd WHERE rd."gameId" = g.id)
-)`;
-
 function whereFragment(filter: GameFilter): Prisma.Sql {
-  const clauses: Prisma.Sql[] = [NOT_ONLY_DRAFTS];
+  const clauses: Prisma.Sql[] = [];
 
   if (filter.genre) {
     clauses.push(Prisma.sql`${filter.genre} = ANY(g.genres)`);
@@ -54,6 +47,7 @@ function whereFragment(filter: GameFilter): Prisma.Sql {
     )`);
   }
 
+  if (clauses.length === 0) return Prisma.empty;
   return Prisma.sql`WHERE ${Prisma.join(clauses, " AND ")}`;
 }
 
@@ -108,9 +102,7 @@ export function catalogueCount(filter: GameFilter): Prisma.Sql {
 /** Distinct genres across the catalogue, for the filter menu. */
 export function genreValues(): Prisma.Sql {
   return Prisma.sql`
-    SELECT DISTINCT unnest(genres) AS value FROM "Game" g
-    WHERE ${NOT_ONLY_DRAFTS}
-    ORDER BY value ASC
+    SELECT DISTINCT unnest(genres) AS value FROM "Game" ORDER BY value ASC
   `;
 }
 
@@ -129,17 +121,18 @@ export function escapeLike(value: string): string {
 }
 
 /**
- * Reviewed games only, most-reviewed first. The inner join is the filter: a game
- * imported and never reviewed is reached through "Add game", not here.
+ * Games with a review, draft or published, most-published first. The inner join
+ * is the filter: a game imported and never reviewed is reached through "Add game".
  */
 export function titleSearchIds(query: string, take: number): Prisma.Sql {
   const pattern = `%${escapeLike(query)}%`;
   return Prisma.sql`
     SELECT g.id FROM "Game" g
-    JOIN "Review" r ON r."gameId" = g.id AND r."publishedAt" IS NOT NULL
+    JOIN "Review" r ON r."gameId" = g.id
     WHERE g.title ILIKE ${pattern}
     GROUP BY g.id
-    ORDER BY COUNT(r.id) DESC, LOWER(g.title) ASC, g.id ASC
+    ORDER BY COUNT(r.id) FILTER (WHERE r."publishedAt" IS NOT NULL) DESC,
+      LOWER(g.title) ASC, g.id ASC
     LIMIT ${take}
   `;
 }

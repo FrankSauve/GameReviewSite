@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { reviewPath } from "../lib/links";
 
@@ -8,9 +9,16 @@ export interface DraftReview {
   game?: { id: string; slug?: string | null; title: string } | null;
 }
 
+/** Enough to pick up where you left off without pushing the reviews out of view. */
+export const DRAFTS_SHOWN = 3;
+
 /** Your own drafts, on your own profile; nobody else is ever sent them. */
 export function DraftReviews({ drafts }: { drafts: DraftReview[] }) {
+  const [expanded, setExpanded] = useState(false);
   if (drafts.length === 0) return null;
+  // Newest edit first, as the server orders them.
+  const shown = expanded ? drafts : drafts.slice(0, DRAFTS_SHOWN);
+  const hidden = drafts.length - DRAFTS_SHOWN;
   return (
     <section aria-labelledby="drafts-heading" className="card p-card-pad">
       <h2
@@ -23,7 +31,7 @@ export function DraftReviews({ drafts }: { drafts: DraftReview[] }) {
         </span>
       </h2>
       <ul className="divide-y divide-line">
-        {drafts.map((draft) => (
+        {shown.map((draft) => (
           <li
             key={draft.id}
             className="flex items-baseline justify-between gap-3 py-2"
@@ -47,6 +55,16 @@ export function DraftReviews({ drafts }: { drafts: DraftReview[] }) {
           </li>
         ))}
       </ul>
+      {hidden > 0 && (
+        <button
+          type="button"
+          onClick={() => setExpanded((open) => !open)}
+          aria-expanded={expanded}
+          className="text-micro font-medium text-content-muted hover:text-accent-subtle-text transition-colors duration-theme mt-1"
+        >
+          {expanded ? "Show fewer" : `Show all ${drafts.length} drafts`}
+        </button>
+      )}
     </section>
   );
 }
