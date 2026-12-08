@@ -7,6 +7,8 @@ interface PlaytimeInputProps {
   onYearChange: (year: number) => void;
   onHoursChange: (hours: string) => void;
   size?: "sm" | "md";
+  /** A draft may leave the hours empty. */
+  optional?: boolean;
 }
 
 export function PlaytimeInput({
@@ -15,6 +17,7 @@ export function PlaytimeInput({
   onYearChange,
   onHoursChange,
   size = "md",
+  optional = false,
 }: PlaytimeInputProps) {
   const yearId = useId();
   const hoursId = useId();
@@ -65,7 +68,7 @@ export function PlaytimeInput({
           }}
           placeholder="e.g. 42"
           className="input-field w-full"
-          required
+          required={!optional}
         />
       </div>
     </div>

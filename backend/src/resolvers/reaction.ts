@@ -1,5 +1,6 @@
 import { GraphQLError } from "graphql";
 import { prisma } from "../lib/prisma.js";
+import { PUBLISHED } from "../lib/reviewDrafts.js";
 import { badInput } from "../lib/badInput.js";
 import { validateEmoji } from "../lib/emoji.js";
 import { REACTOR_NAMES_MAX } from "../lib/pagination.js";
@@ -58,7 +59,9 @@ export const reactionResolvers = {
 
       const exists =
         parent.kind === "review"
-          ? await prisma.review.count({ where: { id: parent.id } })
+          ? await prisma.review.count({
+              where: { ...PUBLISHED, id: parent.id },
+            })
           : await prisma.comment.count({ where: { id: parent.id } });
       if (!exists)
         throw new GraphQLError(

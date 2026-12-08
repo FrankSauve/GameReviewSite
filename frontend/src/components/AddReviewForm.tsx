@@ -39,7 +39,7 @@ export function AddReviewForm({
   const { user, signIn } = useAuth();
   const bodyId = useId();
   const [content, setContent] = useState("");
-  const [rating, setRating] = useState<number>(DEFAULT_RATING);
+  const [rating, setRating] = useState<number | null>(DEFAULT_RATING);
   const [yearPlayed, setYearPlayed] = useState<number>(currentYear());
   const [hoursPlayed, setHoursPlayed] = useState("");
   const [platform, setPlatform] = useState(DEFAULT_PLATFORM);
@@ -60,6 +60,7 @@ export function AddReviewForm({
           "reviewSummariesByUser",
           "games",
           "gamesCount",
+          "draftReviews",
         ])
           cache.evict({ id: "ROOT_QUERY", fieldName });
       },
@@ -93,11 +94,13 @@ export function AddReviewForm({
   const hours = Number(hoursPlayed);
   const hoursValid =
     hoursPlayed.trim() !== "" && Number.isFinite(hours) && hours > 0;
-  const canSubmit = content.trim() !== "" && hoursValid;
+  const hasContent = content.trim() !== "";
+  const canPublish = hasContent && hoursValid && rating !== null;
+  // A draft needs only the text, but hours it does give must be valid.
+  const canDraft = hasContent && (hoursPlayed.trim() === "" || hoursValid);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!canSubmit) return;
+  const submit = (published: boolean) => {
+    if (!(published ? canPublish : canDraft)) return;
     void createReview({
       variables: {
         input: {
@@ -105,13 +108,20 @@ export function AddReviewForm({
           rating,
           content: content.trim(),
           yearPlayed,
-          hoursPlayed: snapHours(hours),
+          hoursPlayed: hoursValid ? snapHours(hours) : null,
           platform: platform || null,
           genre: genre.trim() || null,
           secondaryGenres,
+          // Omitted to publish, which is the server's default.
+          ...(published ? {} : { published: false }),
         },
       },
     });
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    submit(true);
   };
 
   return (
@@ -120,7 +130,11 @@ export function AddReviewForm({
         <label className="block text-body font-medium text-content-muted mb-2">
           Your Rating
         </label>
-        <RatingInput value={rating} onChange={setRating} />
+        <RatingInput
+          value={rating}
+          onChange={setRating}
+          onClear={() => setRating(null)}
+        />
       </div>
 
       <PlaytimeInput
@@ -168,13 +182,26 @@ export function AddReviewForm({
         </p>
       )}
 
-      <button
-        type="submit"
-        disabled={loading || !canSubmit}
-        className="btn-primary w-full"
-      >
-        {loading ? "Submitting…" : "Submit Review"}
-      </button>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => submit(false)}
+          disabled={loading || !canDraft}
+          className="btn-secondary flex-1"
+        >
+          Save as draft
+        </button>
+        <button
+          type="submit"
+          disabled={loading || !canPublish}
+          className="btn-primary flex-1"
+        >
+          {loading ? "Submitting…" : "Submit Review"}
+        </button>
+      </div>
+      <p className="text-micro text-content-subtle">
+        A draft is yours alone until you publish it, and needs only the text.
+      </p>
     </form>
   );
 }

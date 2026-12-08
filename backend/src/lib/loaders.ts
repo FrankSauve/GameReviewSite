@@ -10,6 +10,7 @@ import {
   type User,
 } from "../generated/prisma/client.js";
 import { prisma } from "./prisma.js";
+import { PUBLISHED } from "./reviewDrafts.js";
 import {
   NO_COMMUNITY_GENRES,
   communityGenres,
@@ -42,6 +43,8 @@ export interface Loaders {
   awardRanksByKey: DataLoader<string, AwardRank[]>;
   awardCategoriesByKey: DataLoader<string, AwardCategory[]>;
   reviewsByGameId: DataLoader<string, Review[]>;
+  /** The viewer's own review of each game, draft or published. */
+  viewerReviewByGameId: DataLoader<string, Review | null>;
   communityGenresByGameId: DataLoader<string, CommunityGenres>;
   commentsByReviewId: DataLoader<string, Comment[]>;
   /** Aggregates, so a count or an average never loads the rows it summarises. */
@@ -180,8 +183,8 @@ export function createLoaders(viewerId: string | null): Loaders {
 
     reviewsByUserId: new DataLoader(async (userIds) => {
       const reviews = await prisma.review.findMany({
-        where: { userId: { in: [...userIds] } },
-        orderBy: { createdAt: "desc" },
+        where: { ...PUBLISHED, userId: { in: [...userIds] } },
+        orderBy: [{ publishedAt: "desc" }, { id: "asc" }],
         // Ceiling across the whole batch as well as per parent, so a request
         // touching many users cannot read the entire table either.
         take: LIST_BOUNDS.nested.max * userIds.length,
@@ -223,11 +226,20 @@ export function createLoaders(viewerId: string | null): Loaders {
 
     reviewsByGameId: new DataLoader(async (gameIds) => {
       const reviews = await prisma.review.findMany({
-        where: { gameId: { in: [...gameIds] } },
-        orderBy: { createdAt: "desc" },
+        where: { ...PUBLISHED, gameId: { in: [...gameIds] } },
+        orderBy: [{ publishedAt: "desc" }, { id: "asc" }],
         take: LIST_BOUNDS.nested.max * gameIds.length,
       });
       return groupBy(reviews, (r) => r.gameId, gameIds);
+    }),
+
+    viewerReviewByGameId: new DataLoader(async (gameIds) => {
+      if (!viewerId) return gameIds.map(() => null);
+      const reviews = await prisma.review.findMany({
+        where: { userId: viewerId, gameId: { in: [...gameIds] } },
+      });
+      const byGame = new Map(reviews.map((r) => [r.gameId, r]));
+      return gameIds.map((id) => byGame.get(id) ?? null);
     }),
 
     // Counts, never a capped sample of rows: a cap ranks a much-reviewed game
@@ -236,13 +248,19 @@ export function createLoaders(viewerId: string | null): Loaders {
       const [genres, secondary] = await Promise.all([
         prisma.review.groupBy({
           by: ["gameId", "genre"],
-          where: { gameId: { in: [...gameIds] }, genre: { not: null } },
+          where: {
+            ...PUBLISHED,
+            gameId: { in: [...gameIds] },
+            genre: { not: null },
+          },
           _count: { _all: true },
         }),
         prisma.$queryRaw<(GenreTally & { gameId: string })[]>`
           SELECT "gameId", value, count(*)::int AS count
           FROM "Review", unnest("secondaryGenres") AS value
           WHERE "gameId" IN (${Prisma.join([...gameIds])})
+            -- PUBLISHED in lib/reviewDrafts.ts, which is authoritative.
+            AND "publishedAt" IS NOT NULL
           GROUP BY "gameId", value
         `,
       ]);
@@ -286,7 +304,7 @@ export function createLoaders(viewerId: string | null): Loaders {
     reviewStatsByUserId: new DataLoader(async (userIds) => {
       const grouped = await prisma.review.groupBy({
         by: ["userId"],
-        where: { userId: { in: [...userIds] } },
+        where: { ...PUBLISHED, userId: { in: [...userIds] } },
         _count: { _all: true },
         _avg: { rating: true },
         _sum: { hoursPlayed: true },
@@ -307,7 +325,7 @@ export function createLoaders(viewerId: string | null): Loaders {
     reviewStatsByGameId: new DataLoader(async (gameIds) => {
       const grouped = await prisma.review.groupBy({
         by: ["gameId"],
-        where: { gameId: { in: [...gameIds] } },
+        where: { ...PUBLISHED, gameId: { in: [...gameIds] } },
         _count: { _all: true },
         _avg: { rating: true },
       });

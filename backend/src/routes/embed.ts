@@ -2,6 +2,7 @@ import { Router, type Request, type Response } from "express";
 
 import { prisma } from "../lib/prisma.js";
 import { byIdOrSlug } from "../lib/slug.js";
+import { PUBLISHED } from "../lib/reviewDrafts.js";
 import {
   AWARDS_TAB,
   FAVORITES_TAB,
@@ -72,8 +73,9 @@ export function createEmbedRouter(): Router {
     res.setHeader("Cache-Control", "public, max-age=300");
 
     try {
+      // Unfurled for anybody, so a draft is missing here even to its author.
       const review = await prisma.review.findFirst({
-        where: byIdOrSlug(key),
+        where: { AND: [byIdOrSlug(key), PUBLISHED] },
         select: {
           slug: true,
           rating: true,
@@ -83,7 +85,12 @@ export function createEmbedRouter(): Router {
         },
       });
 
-      if (!review) {
+      // The table's CHECK gives every published review a rating; this only
+      // tells the compiler.
+      if (!review || review.rating === null) {
+        // A draft's miss turns into a hit when it is published, so no cache may
+        // hold it.
+        res.setHeader("Cache-Control", "no-store");
         res
           .status(404)
           .send(
@@ -168,7 +175,7 @@ export function createProfileEmbedRouter(): Router {
           username: true,
           bio: true,
           palette: true,
-          _count: { select: { reviews: true } },
+          _count: { select: { reviews: { where: PUBLISHED } } },
         },
       });
 

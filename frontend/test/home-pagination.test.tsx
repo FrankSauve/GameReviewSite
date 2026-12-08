@@ -30,6 +30,7 @@ const review = (n: number) => ({
   content: "Still the best.",
   yearPlayed: 2024,
   hoursPlayed: 20,
+  publishedAt: "2026-01-01T00:00:00.000Z",
   createdAt: "2026-01-01T00:00:00.000Z",
   user: {
     __typename: "User",

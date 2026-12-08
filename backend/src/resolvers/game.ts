@@ -184,6 +184,15 @@ export const gameResolvers = {
   },
 
   Game: {
+    viewerReview: async (
+      parent: Game,
+      _args: unknown,
+      { loaders }: Context,
+    ) => {
+      const review = await loaders.viewerReviewByGameId.load(parent.id);
+      return review ? serializeDates(review) : null;
+    },
+
     reviews: async (
       parent: Game,
       args: PageArgs,

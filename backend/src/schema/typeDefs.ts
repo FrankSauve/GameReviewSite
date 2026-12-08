@@ -83,6 +83,9 @@ export const typeDefs = `#graphql
     # A profile falls back to the first for a review its author left unfiled.
     communityGenres: [String!]!
     communitySecondaryGenres: [String!]!
+    # The signed-in account's own review of it, draft or published; null when
+    # there is none or nobody is signed in.
+    viewerReview: Review
   }
 
   enum GameSort {
@@ -152,6 +155,7 @@ export const typeDefs = `#graphql
     genre: String
     # Up to five more, for filtering. Never repeats genre.
     secondaryGenres: [String!]!
+    publishedAt: String
     createdAt: String
     commentCount: Int!
     game: Game
@@ -159,7 +163,7 @@ export const typeDefs = `#graphql
 
   # How to order a list of a user's reviews.
   #
-  # RECENT is by when the review was written; YEAR_DESC by when the game was
+  # RECENT is by when the review was published; YEAR_DESC by when the game was
   # played, which is the axis the by-year grouping reads along.
   enum ReviewOrder {
     RECENT
@@ -172,7 +176,8 @@ export const typeDefs = `#graphql
     slug: String!
     userId: ID!
     gameId: ID!
-    rating: Float!
+    # Null only on a draft, which only its author is ever shown.
+    rating: Float
     content: String!
     # The year the game was played or finished, not the year the review was
     # written. Null only for reviews imported without one.
@@ -188,6 +193,9 @@ export const typeDefs = `#graphql
     # Up to five more, for filtering only: the profile never groups by them.
     # Never repeats genre.
     secondaryGenres: [String!]!
+    # Null while it is a draft. A draft is returned only to its author, has no
+    # comments or reactions, and is counted in no total or average.
+    publishedAt: String
     createdAt: String
     updatedAt: String
     user: User
@@ -247,27 +255,29 @@ export const typeDefs = `#graphql
 
   # userId is taken from the session — not supplied by the client.
   #
-  # yearPlayed and hoursPlayed are required here while both columns are nullable.
-  # Every review written through the app carries them; the row that predates the
-  # columns, and an importer that genuinely does not know a value, do not have to.
+  # rating, yearPlayed and hoursPlayed are required to publish, and optional on a
+  # draft: published: false keeps it one, and omitting published publishes it.
   #
   # Exactly one of gameId and source with externalId. One not yet in the library
-  # creates the game along with the review: a game exists only while it has one.
+  # creates the game along with the review: a game exists only while it has one,
+  # draft or not.
   input CreateReviewInput {
     gameId: ID
     source: GameSource
     externalId: ID
-    rating: Float!
+    rating: Float
     content: String!
-    yearPlayed: Int!
-    hoursPlayed: Float!
+    yearPlayed: Int
+    hoursPlayed: Float
     platform: String
     genre: String
     secondaryGenres: [String!]
+    published: Boolean
   }
 
   # An explicit null on platform or genre clears it; omitting it leaves it alone.
-  # An explicit null or an empty list on secondaryGenres clears them.
+  # An explicit null or an empty list on secondaryGenres clears them. An explicit
+  # null on rating, yearPlayed or hoursPlayed clears it on a draft only.
   input UpdateReviewInput {
     rating: Float
     content: String
@@ -372,6 +382,9 @@ export const typeDefs = `#graphql
     recentReviewsCount: Int!
     reviewsByGame(gameId: ID!, limit: Int, offset: Int): [Review!]!
     reviewsByUser(userId: ID!, limit: Int, offset: Int): [Review!]!
+    # The signed-in account's drafts; empty when signed out. Every other review
+    # query returns published reviews only, except review(id) for your own draft.
+    draftReviews(limit: Int, offset: Int): [Review!]!
 
     # A user's reviews without their bodies, for the grouped profile views.
     # Bounded higher than the body-carrying lists precisely because it carries no
@@ -421,6 +434,9 @@ export const typeDefs = `#graphql
 
     createReview(input: CreateReviewInput!): Review!
     updateReview(id: ID!, input: UpdateReviewInput!): Review!
+    # Publishes your draft and announces it. One way, and a no-op on a review
+    # that is already published.
+    publishReview(id: ID!): Review!
     deleteReview(id: ID!): Boolean!
 
     createArticle(input: CreateArticleInput!): Article!

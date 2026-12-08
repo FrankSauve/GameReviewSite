@@ -7,7 +7,7 @@ import { AddReviewForm } from "../components/AddReviewForm";
 import { useAuth } from "../contexts/AuthContext";
 import type { Game } from "../types";
 import { formatRating, ratingColor } from "../lib/rating";
-import { gamePath } from "../lib/links";
+import { gamePath, reviewPath } from "../lib/links";
 import { GameHeader } from "../components/GameHeader";
 import { useCanonicalPath } from "../hooks/useCanonicalPath";
 
@@ -43,9 +43,9 @@ export function GameDetailPage() {
     );
 
   const reviews = game.reviews ?? [];
-  const hasReviewed = user
-    ? reviews.some((r) => r.user?.id === user.id)
-    : false;
+  const mine = user ? game.viewerReview : null;
+  const draft = mine && !mine.publishedAt ? mine : null;
+  const hasReviewed = Boolean(mine);
 
   return (
     <div className="space-y-8 page-column">
@@ -122,8 +122,23 @@ export function GameDetailPage() {
           </div>
         )}
 
+        {draft && !showReviewForm && (
+          <div className="card p-4 mb-4 flex items-center gap-3 border-dashed border-line-strong">
+            <span className="text-lg">📝</span>
+            <p className="text-meta text-content-subtle">
+              You have a draft review of this game.{" "}
+              <Link
+                to={reviewPath(draft)}
+                className="text-accent-subtle-text font-medium"
+              >
+                Continue it
+              </Link>
+            </p>
+          </div>
+        )}
+
         {/* Already reviewed */}
-        {user && hasReviewed && !showReviewForm && (
+        {user && hasReviewed && !draft && !showReviewForm && (
           <div className="card p-4 mb-4 flex items-center gap-3 border-dashed border-line-strong">
             <span className="text-lg">✅</span>
             <p className="text-meta text-content-subtle">

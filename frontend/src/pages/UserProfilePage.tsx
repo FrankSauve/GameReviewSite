@@ -1,4 +1,7 @@
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useQuery } from "@apollo/client/react";
+import { GET_DRAFT_REVIEWS } from "../graphql/queries";
+import { DraftReviews, type DraftReview } from "../components/DraftReviews";
 import { useAuth } from "../contexts/AuthContext";
 import { formatRating, ratingColor } from "../lib/rating";
 import { formatHours } from "../lib/playtime";
@@ -55,6 +58,12 @@ export function UserProfilePage({ tab = "year" }: UserProfilePageProps) {
     complete,
     partial,
   } = useReviewSummaries(id, ORDER_FOR[grouping]);
+
+  // Always the signed-in account's own, so it is fetched on that profile only.
+  const { data: draftData } = useQuery<{ draftReviews: DraftReview[] }>(
+    GET_DRAFT_REVIEWS,
+    { skip: !me || !isKeyOf(me, id) },
+  );
 
   // While another view of the same profile loads, the header and tabs stay up
   // from the last result, so focus and a bio draft survive; only the list
@@ -117,6 +126,7 @@ export function UserProfilePage({ tab = "year" }: UserProfilePageProps) {
     setParams(next);
   };
   const isOwnProfile = me?.id === profile.id;
+  const drafts = isOwnProfile ? (draftData?.draftReviews ?? []) : [];
 
   const totalHours = profile.hoursPlayed ?? 0;
 
@@ -146,7 +156,7 @@ export function UserProfilePage({ tab = "year" }: UserProfilePageProps) {
               on your own profile, because the endpoint only ever writes the
               reviews of whoever is signed in.
             */}
-            {isOwnProfile && profile.reviewCount > 0 && (
+            {isOwnProfile && (profile.reviewCount > 0 || drafts.length > 0) && (
               <a
                 href={EXPORT_REVIEWS_PATH}
                 download
@@ -190,6 +200,8 @@ export function UserProfilePage({ tab = "year" }: UserProfilePageProps) {
           </div>
         </div>
       </div>
+
+      <DraftReviews drafts={drafts} />
 
       {/* ── View tabs ── */}
       <nav className="flex gap-1 border-b border-line overflow-x-auto">

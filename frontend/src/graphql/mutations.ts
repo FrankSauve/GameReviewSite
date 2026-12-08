@@ -172,3 +172,12 @@ export const SET_YEAR_AWARDS = gql`
     setYearAwards(input: $input) { ${YEAR_AWARDS_FIELDS} }
   }
 `;
+
+export const PUBLISH_REVIEW = gql`
+  mutation PublishReview($id: ID!) {
+    publishReview(id: $id) {
+      id
+      publishedAt
+    }
+  }
+`;

@@ -44,6 +44,8 @@ export interface Review {
   genre?: string | null;
   /** Filtered by on the profile, never grouped by. */
   secondaryGenres?: string[];
+  /** Null only on a draft, which no list carries. */
+  publishedAt?: string | null;
   createdAt: string;
   user?: User | null;
   game?: GameSnippet | null;
@@ -67,6 +69,12 @@ export interface Game {
   averageRating?: number | null;
   reviewCount?: number | null;
   reviews?: Review[];
+  /** The viewer's own review, draft or not; the reviews list has no drafts. */
+  viewerReview?: {
+    id: string;
+    slug?: string | null;
+    publishedAt?: string | null;
+  } | null;
 }
 
 export const GAME_SOURCES = ["STEAM", "TGDB", "RAWG"] as const;

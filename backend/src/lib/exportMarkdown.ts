@@ -10,20 +10,25 @@ export function formatScore(rating: number): string {
 
 export interface ExportableReview {
   gameTitle: string;
-  rating: number;
+  /** Null only on a draft. */
+  rating: number | null;
   hoursPlayed?: number | null;
   yearPlayed?: number | null;
   platform?: string | null;
   genre?: string | null;
   secondaryGenres?: string[];
   content: string;
+  draft?: boolean;
 }
 
 export function formatReview(review: ExportableReview): string {
-  const lines = [
-    `# ${review.gameTitle}`,
-    `**Score:** ${formatScore(review.rating)}`,
-  ];
+  const lines = [`# ${review.gameTitle}`];
+  if (review.draft) {
+    lines.push("**Status:** Draft");
+  }
+  if (review.rating !== null) {
+    lines.push(`**Score:** ${formatScore(review.rating)}`);
+  }
   if (review.platform) {
     lines.push(`**Platform:** ${review.platform}`);
   }

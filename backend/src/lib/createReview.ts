@@ -22,6 +22,7 @@ export type ReviewFields = Pick<
   | "platform"
   | "genre"
   | "secondaryGenres"
+  | "publishedAt"
 >;
 
 /** A game in the library, or a source's title whose first review this is. */

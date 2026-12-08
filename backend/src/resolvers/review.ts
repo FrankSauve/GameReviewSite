@@ -21,6 +21,15 @@ import { validateYearPlayed } from "../lib/yearPlayed.js";
 import { validatePlatform } from "../lib/platforms.js";
 import { validateGenre, validateSecondaryGenres } from "../lib/labels.js";
 import { notifyReviewPosted } from "../lib/discord.js";
+import {
+  PUBLISHED,
+  clearable,
+  publishDraft,
+  requirePublishable,
+  visibleTo,
+  writeReviewEdit,
+  type ReviewEdit,
+} from "../lib/reviewDrafts.js";
 import { pruneUnreviewedGames } from "../lib/pruneGames.js";
 import { gameOf } from "./gameOf.js";
 
@@ -28,20 +37,21 @@ interface CreateReviewInput {
   gameId?: string | null;
   source?: GameSourceId | null;
   externalId?: string | null;
-  rating: number;
+  rating?: number | null;
   content: string;
-  yearPlayed: number;
-  hoursPlayed: number;
+  yearPlayed?: number | null;
+  hoursPlayed?: number | null;
   platform?: string | null;
   genre?: string | null;
   secondaryGenres?: string[] | null;
+  published?: boolean | null;
 }
 
 interface UpdateReviewInput {
-  rating?: number;
+  rating?: number | null;
   content?: string;
-  yearPlayed?: number;
-  hoursPlayed?: number;
+  yearPlayed?: number | null;
+  hoursPlayed?: number | null;
   platform?: string | null;
   genre?: string | null;
   secondaryGenres?: string[] | null;
@@ -103,29 +113,43 @@ type ReviewOrder = "RECENT" | "RATING_DESC" | "YEAR_DESC";
 
 /** `id` last in each: offset paging needs a total order, or a tie can repeat or skip a row between pages. */
 const ORDER_BY: Record<ReviewOrder, Prisma.ReviewOrderByWithRelationInput[]> = {
-  RECENT: [{ createdAt: "desc" }, { id: "asc" }],
-  RATING_DESC: [{ rating: "desc" }, { createdAt: "desc" }, { id: "asc" }],
+  RECENT: [{ publishedAt: "desc" }, { id: "asc" }],
+  RATING_DESC: [{ rating: "desc" }, { publishedAt: "desc" }, { id: "asc" }],
   YEAR_DESC: [
     { yearPlayed: { sort: "desc", nulls: "last" } },
-    { createdAt: "desc" },
+    { publishedAt: "desc" },
     { id: "asc" },
   ],
 };
+
+/** By when it went out, not when the draft was started. */
+const NEWEST_FIRST: Prisma.ReviewOrderByWithRelationInput[] = ORDER_BY.RECENT;
+
+/** Prisma's Date would reach a String field as epoch milliseconds. */
+const publishedAt = (parent: Pick<Review, "publishedAt">) =>
+  parent.publishedAt?.toISOString() ?? null;
 
 export const reviewResolvers = {
   Query: {
     reviews: async (_parent: unknown, args: PageArgs, { budget }: Context) => {
       const { take, skip } = clampWindow(args, LIST_BOUNDS.reviews);
       const reviews = await prisma.review.findMany({
-        orderBy: { createdAt: "desc" },
+        where: PUBLISHED,
+        orderBy: NEWEST_FIRST,
         take,
         skip,
       });
       return budget.charge(reviews).map(serializeDates);
     },
 
-    review: async (_parent: unknown, { id }: { id: string }) => {
-      const review = await prisma.review.findFirst({ where: byIdOrSlug(id) });
+    review: async (
+      _parent: unknown,
+      { id }: { id: string },
+      context: Context,
+    ) => {
+      const review = await prisma.review.findFirst({
+        where: { AND: [byIdOrSlug(id), visibleTo(context.user?.id)] },
+      });
       return review ? serializeDates(review) : null;
     },
 
@@ -136,7 +160,8 @@ export const reviewResolvers = {
     ) => {
       const { take, skip } = clampWindow(args, LIST_BOUNDS.recentReviews);
       const reviews = await prisma.review.findMany({
-        orderBy: { createdAt: "desc" },
+        where: PUBLISHED,
+        orderBy: NEWEST_FIRST,
         take,
         skip,
       });
@@ -144,7 +169,7 @@ export const reviewResolvers = {
     },
 
     recentReviewsCount: async () => {
-      return prisma.review.count();
+      return prisma.review.count({ where: PUBLISHED });
     },
 
     reviewsByGame: async (
@@ -154,8 +179,8 @@ export const reviewResolvers = {
     ) => {
       const { take, skip } = clampWindow(args, LIST_BOUNDS.reviews);
       const reviews = await prisma.review.findMany({
-        where: { game: byIdOrSlug(gameId) },
-        orderBy: { createdAt: "desc" },
+        where: { ...PUBLISHED, game: byIdOrSlug(gameId) },
+        orderBy: NEWEST_FIRST,
         take,
         skip,
       });
@@ -169,8 +194,8 @@ export const reviewResolvers = {
     ) => {
       const { take, skip } = clampWindow(args, LIST_BOUNDS.reviews);
       const reviews = await prisma.review.findMany({
-        where: { user: byIdOrSlug(userId) },
-        orderBy: { createdAt: "desc" },
+        where: { ...PUBLISHED, user: byIdOrSlug(userId) },
+        orderBy: NEWEST_FIRST,
         take,
         skip,
       });
@@ -193,12 +218,29 @@ export const reviewResolvers = {
     ) => {
       const { take, skip } = clampWindow(args, LIST_BOUNDS.reviewSummaries);
       const reviews = await prisma.review.findMany({
-        where: { user: byIdOrSlug(userId) },
+        where: { ...PUBLISHED, user: byIdOrSlug(userId) },
         orderBy: ORDER_BY[order] ?? ORDER_BY.RECENT,
         take,
         skip,
       });
       return budget.charge(reviews).map(serializeDates);
+    },
+
+    /** Your own drafts, most recently touched first. Nobody else's, ever. */
+    draftReviews: async (
+      _parent: unknown,
+      args: PageArgs,
+      context: Context,
+    ) => {
+      if (!context.user) return [];
+      const { take, skip } = clampWindow(args, LIST_BOUNDS.reviews);
+      const reviews = await prisma.review.findMany({
+        where: { userId: context.user.id, publishedAt: null },
+        orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+        take,
+        skip,
+      });
+      return context.budget.charge(reviews).map(serializeDates);
     },
   },
 
@@ -213,10 +255,16 @@ export const reviewResolvers = {
 
       const genre = validateGenre(input.genre ?? null);
       const fields = {
-        rating: validateRating(input.rating),
+        rating: input.rating == null ? null : validateRating(input.rating),
         content: validateString(input.content, "content", REVIEW_CONTENT_MAX),
-        yearPlayed: validateYearPlayed(input.yearPlayed),
-        hoursPlayed: validateHoursPlayed(input.hoursPlayed),
+        yearPlayed:
+          input.yearPlayed == null
+            ? null
+            : validateYearPlayed(input.yearPlayed),
+        hoursPlayed:
+          input.hoursPlayed == null
+            ? null
+            : validateHoursPlayed(input.hoursPlayed),
         platform: input.platform ? validatePlatform(input.platform) : null,
         genre,
         secondaryGenres: validateSecondaryGenres(
@@ -224,15 +272,29 @@ export const reviewResolvers = {
           genre,
         ),
       };
-
-      const created = await createReview(target, fields, authUser);
-
-      // Not awaited: a slow Discord must not hold up the review.
-      void notifyReviewPosted(
-        { ...created.review, game: created.game, user: authUser },
-        context.origin(),
+      // Published unless the author asked for a draft, as with articles.
+      const draft = input.published === false;
+      const created = await createReview(
+        target,
+        draft
+          ? { ...fields, publishedAt: null }
+          : { ...requirePublishable(fields), publishedAt: new Date() },
+        authUser,
       );
-      return serializeDates(created.review);
+
+      const { review, game } = created;
+      if (review.publishedAt)
+        // Not awaited: a slow Discord must not hold up the review.
+        void notifyReviewPosted(
+          {
+            ...requirePublishable(review),
+            publishedAt: review.publishedAt,
+            game,
+            user: authUser,
+          },
+          context.origin(),
+        );
+      return serializeDates(review);
     },
 
     updateReview: async (
@@ -242,20 +304,14 @@ export const reviewResolvers = {
     ) => {
       const authUser = requireAuth(context);
       const existing = await requireOwnership(id, authUser.id);
-      const data: Partial<
-        Pick<
-          Review,
-          | "rating"
-          | "content"
-          | "yearPlayed"
-          | "hoursPlayed"
-          | "platform"
-          | "genre"
-          | "secondaryGenres"
-        >
-      > = {};
+      const data: ReviewEdit = {};
       if (input.rating !== undefined)
-        data.rating = validateRating(input.rating);
+        data.rating = clearable(
+          input.rating,
+          existing,
+          "rating",
+          validateRating,
+        );
       if (input.content !== undefined)
         data.content = validateString(
           input.content,
@@ -263,9 +319,19 @@ export const reviewResolvers = {
           REVIEW_CONTENT_MAX,
         );
       if (input.yearPlayed !== undefined)
-        data.yearPlayed = validateYearPlayed(input.yearPlayed);
+        data.yearPlayed = clearable(
+          input.yearPlayed,
+          existing,
+          "year played",
+          validateYearPlayed,
+        );
       if (input.hoursPlayed !== undefined)
-        data.hoursPlayed = validateHoursPlayed(input.hoursPlayed);
+        data.hoursPlayed = clearable(
+          input.hoursPlayed,
+          existing,
+          "hours played",
+          validateHoursPlayed,
+        );
       // An explicit null clears it; an empty string is the dropdown's "none".
       if (input.platform !== undefined)
         data.platform = input.platform
@@ -280,10 +346,30 @@ export const reviewResolvers = {
             : (input.secondaryGenres ?? []),
           data.genre === undefined ? existing.genre : data.genre,
         );
-      const review = await prisma.review.update({
-        where: { id: existing.id },
-        data,
-      });
+      return serializeDates(await writeReviewEdit(existing.id, data));
+    },
+
+    /** One way: a published review never goes back to being a draft. */
+    publishReview: async (
+      _parent: unknown,
+      { id }: { id: string },
+      context: Context,
+    ) => {
+      const authUser = requireAuth(context);
+      const existing = await requireOwnership(id, authUser.id);
+      const { review, announce } = await publishDraft(existing);
+      const game =
+        announce && (await context.loaders.gameById.load(review.gameId));
+      if (game && review.publishedAt)
+        void notifyReviewPosted(
+          {
+            ...requirePublishable(review),
+            publishedAt: review.publishedAt,
+            game,
+            user: authUser,
+          },
+          context.origin(),
+        );
       return serializeDates(review);
     },
 
@@ -309,6 +395,8 @@ export const reviewResolvers = {
    * `ReviewSummary` has no such field.
    */
   ReviewSummary: {
+    publishedAt,
+
     game: gameOf,
 
     commentCount: async (
@@ -326,6 +414,8 @@ export const reviewResolvers = {
      */
     content: (parent: Review, _args: unknown, { budget }: Context) =>
       budget.chargeText(parent.content),
+
+    publishedAt,
 
     user: async (parent: Review, _args: unknown, { loaders }: Context) => {
       const user = await loaders.userById.load(parent.userId);
