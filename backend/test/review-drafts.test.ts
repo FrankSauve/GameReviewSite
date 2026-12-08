@@ -342,6 +342,38 @@ describe("publishing a draft", () => {
   });
 });
 
+describe("a game first reviewed in a draft", () => {
+  it("is newest in the library when the draft is published, not when it was started", async () => {
+    const drafted = await prisma.game.create({
+      data: {
+        title: "Drafted",
+        slug: "drafted",
+        createdAt: new Date("2020-01-01"),
+      },
+    });
+    const other = await prisma.game.create({
+      data: {
+        title: "Other",
+        slug: "other",
+        createdAt: new Date("2025-01-01"),
+      },
+    });
+    const { id } = await draft(drafted.id, `, rating: 9, ${PLAYTIME_INPUT}`);
+    await authedQuery(
+      app,
+      `mutation { createReview(input: { gameId: "${other.id}", rating: 8, content: "c", ${PLAYTIME_INPUT} }) { id } }`,
+      BOB,
+    );
+    await publish(id);
+
+    const res = await publicQuery<{ games: { id: string }[] }>(
+      app,
+      `{ games(sort: NEWEST) { id } }`,
+    );
+    expect(res.data?.games.map((g) => g.id)).toEqual([drafted.id, other.id]);
+  });
+});
+
 describe("exporting a draft", () => {
   it("marks it, and leaves out a score it does not have", () => {
     expect(

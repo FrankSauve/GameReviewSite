@@ -28,8 +28,8 @@ export interface GameFilter {
 }
 
 /**
- * A game whose only reviews are drafts is left out, or the library would show
- * that somebody is writing about it. `PUBLISHED` in lib/reviewDrafts.ts is authoritative.
+ * Only drafts keep a game out of the listing; search and its page still reach
+ * it. `PUBLISHED` in lib/reviewDrafts.ts is authoritative.
  */
 const NOT_ONLY_DRAFTS = Prisma.sql`(
   EXISTS (
@@ -57,13 +57,16 @@ function whereFragment(filter: GameFilter): Prisma.Sql {
   return Prisma.sql`WHERE ${Prisma.join(clauses, " AND ")}`;
 }
 
+/** A draft creates its game months before publishing lists it. */
+const LISTED_AT = Prisma.sql`COALESCE(MIN(r."publishedAt"), g."createdAt")`;
+
 /**
  * NULLS LAST on the aggregates so an unreviewed game sorts to the end rather
  * than the top, which is where Postgres puts NULL under DESC by default.
  */
 const ORDER: Record<GameSort, Prisma.Sql> = {
-  NEWEST: Prisma.sql`g."createdAt" DESC`,
-  OLDEST: Prisma.sql`g."createdAt" ASC`,
+  NEWEST: Prisma.sql`${LISTED_AT} DESC`,
+  OLDEST: Prisma.sql`${LISTED_AT} ASC`,
   TITLE: Prisma.sql`LOWER(g.title) ASC`,
   RELEASE_YEAR: Prisma.sql`g."releaseYear" DESC NULLS LAST`,
   POPULAR: Prisma.sql`COUNT(r.id) DESC, AVG(r.rating) DESC NULLS LAST`,

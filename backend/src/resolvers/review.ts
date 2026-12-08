@@ -24,8 +24,11 @@ import { notifyReviewPosted } from "../lib/discord.js";
 import {
   PUBLISHED,
   clearable,
+  publishDraft,
   requirePublishable,
   visibleTo,
+  writeReviewEdit,
+  type ReviewEdit,
 } from "../lib/reviewDrafts.js";
 import { pruneUnreviewedGames } from "../lib/pruneGames.js";
 import { gameOf } from "./gameOf.js";
@@ -301,18 +304,7 @@ export const reviewResolvers = {
     ) => {
       const authUser = requireAuth(context);
       const existing = await requireOwnership(id, authUser.id);
-      const data: Partial<
-        Pick<
-          Review,
-          | "rating"
-          | "content"
-          | "yearPlayed"
-          | "hoursPlayed"
-          | "platform"
-          | "genre"
-          | "secondaryGenres"
-        >
-      > = {};
+      const data: ReviewEdit = {};
       if (input.rating !== undefined)
         data.rating = clearable(
           input.rating,
@@ -354,20 +346,7 @@ export const reviewResolvers = {
             : (input.secondaryGenres ?? []),
           data.genre === undefined ? existing.genre : data.genre,
         );
-      const clears =
-        data.rating === null ||
-        data.yearPlayed === null ||
-        data.hoursPlayed === null;
-      // A clear re-checks the draft in the write: a publish since the read
-      // must not leave a published review unscored.
-      const { count } = await prisma.review.updateMany({
-        where: { id: existing.id, ...(clears ? { publishedAt: null } : {}) },
-        data,
-      });
-      const review = await findReview(existing.id);
-      if (count === 0 && clears)
-        throw badInput("A published review must keep its score fields.");
-      return serializeDates(review);
+      return serializeDates(await writeReviewEdit(existing.id, data));
     },
 
     /** One way: a published review never goes back to being a draft. */
@@ -378,29 +357,9 @@ export const reviewResolvers = {
     ) => {
       const authUser = requireAuth(context);
       const existing = await requireOwnership(id, authUser.id);
-      if (existing.publishedAt) return serializeDates(existing);
-
-      // The draft is re-checked in the write itself, so a double click, or an
-      // edit clearing the score meanwhile, cannot publish or announce it twice.
-      const { count } = await prisma.review.updateMany({
-        where: {
-          id: existing.id,
-          publishedAt: null,
-          // requirePublishable's fields; it is authoritative.
-          rating: { not: null },
-          yearPlayed: { not: null },
-          hoursPlayed: { not: null },
-        },
-        data: { publishedAt: new Date() },
-      });
-      const review = await findReview(existing.id);
-      if (!review.publishedAt) {
-        requirePublishable(review);
-        // Completed by an edit after the write missed it.
-        throw badInput("The review changed while publishing; try again.");
-      }
+      const { review, announce } = await publishDraft(existing);
       const game =
-        count === 1 && (await context.loaders.gameById.load(review.gameId));
+        announce && (await context.loaders.gameById.load(review.gameId));
       if (game && review.publishedAt)
         void notifyReviewPosted(
           {
@@ -491,16 +450,6 @@ export const reviewResolvers = {
     ) => budget.charge(await loaders.reactionsByReviewId.load(parent.id)),
   },
 };
-
-/** A review deleted since its ownership was checked is not found, not a crash. */
-async function findReview(id: string) {
-  const review = await prisma.review.findUnique({ where: { id } });
-  if (!review)
-    throw new GraphQLError("Review not found.", {
-      extensions: { code: "NOT_FOUND" },
-    });
-  return review;
-}
 
 async function requireOwnership(
   reviewId: string,
