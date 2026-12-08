@@ -58,7 +58,8 @@
     "yauzl": "^3.4.0"
   },
   "overrides": {
-    "@graphql-tools/utils": "^12.0.3"
+    "@graphql-tools/utils": "^12.0.3",
+    "effect": "^3.22.1"
   },
   "engines": {
     "node": ">=22"
