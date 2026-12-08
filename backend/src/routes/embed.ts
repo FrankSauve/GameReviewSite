@@ -88,6 +88,9 @@ export function createEmbedRouter(): Router {
       // The table's CHECK gives every published review a rating; this only
       // tells the compiler.
       if (!review || review.rating === null) {
+        // A draft's miss turns into a hit when it is published, so no cache may
+        // hold it.
+        res.setHeader("Cache-Control", "no-store");
         res
           .status(404)
           .send(

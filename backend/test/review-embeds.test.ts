@@ -147,6 +147,12 @@ describe("review link previews", () => {
     expect(meta(res.text, "og:title")).toBe("Review not found — GameReviews");
   });
 
+  it("lets no cache keep a miss, which publishing a draft turns into a hit", async () => {
+    const res = await request(app).get("/reviews/no-such-review");
+
+    expect(res.headers["cache-control"]).toBe("no-store");
+  });
+
   it("answers a path under /reviews that is not a review at all", async () => {
     // A crawler walking the site reaches these; Express's own error page is not
     // an embed, and the stub exists for exactly this.
