@@ -97,6 +97,7 @@ export function GameDetailPage() {
           <div className="card p-card-pad mb-4">
             <h3 className="font-semibold text-content mb-4">Your Review</h3>
             <AddReviewForm
+              key={game.id}
               target={{ gameId: game.id }}
               gameGenres={game.genres}
               communityGenres={game.communityGenres}

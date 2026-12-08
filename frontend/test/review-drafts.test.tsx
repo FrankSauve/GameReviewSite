@@ -16,6 +16,7 @@ import {
   CREATE_REVIEW,
   GET_ME,
   PUBLISH_REVIEW,
+  UPDATE_REVIEW,
 } from "../src/graphql/mutations";
 import { GET_DRAFT_REVIEWS, GET_REVIEW } from "../src/graphql/queries";
 import { AuthProvider } from "../src/contexts/AuthContext";
@@ -98,20 +99,20 @@ async function renderForm(mocks: readonly MockLink.MockedResponse[]) {
   });
 }
 
-describe("saving a review as a draft", () => {
-  it("needs only the text, where publishing needs the hours too", async () => {
+describe("a review being written saves itself as a draft", () => {
+  it("creates the draft once the writing pauses, with only the text needed", async () => {
     const { mock, created } = draftMock({ rating: 8, hoursPlayed: null });
-    await renderForm([mock, draftsMock]);
+    await renderForm([mock]);
 
     const publish = screen.getByRole("button", { name: "Submit Review" });
     expect((publish as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Save as draft" }));
-    await waitFor(() => expect(created).toHaveBeenCalled());
+    await waitFor(() => expect(created).toHaveBeenCalled(), { timeout: 4000 });
+    await screen.findByText(/Draft saved/);
   });
 
   it("can leave the score out", async () => {
     const { mock, created } = draftMock({ rating: null, hoursPlayed: 3 });
-    await renderForm([mock, draftsMock]);
+    await renderForm([mock]);
     fireEvent.change(screen.getByLabelText("Hours played"), {
       target: { value: "3" },
     });
@@ -120,11 +121,89 @@ describe("saving a review as a draft", () => {
     expect(
       screen.getByLabelText("Score out of 10").getAttribute("aria-valuetext"),
     ).toBe("Not scored yet");
-    // Unscored, it can be saved but not published.
+    // Unscored, it saves but cannot be published.
     const publish = screen.getByRole("button", { name: "Submit Review" });
     expect((publish as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Save as draft" }));
-    await waitFor(() => expect(created).toHaveBeenCalled());
+    await waitFor(() => expect(created).toHaveBeenCalled(), { timeout: 4000 });
+  });
+
+  it("publishes the draft it saved rather than writing a second review", async () => {
+    const { mock, created } = draftMock({ rating: 8, hoursPlayed: null });
+    const updated = vi.fn(() => ({
+      data: {
+        updateReview: {
+          __typename: "Review",
+          id: "r1",
+          rating: 8,
+          content: "Halfway through.",
+          yearPlayed: new Date().getFullYear(),
+          hoursPlayed: 12,
+          platform: DEFAULT_PLATFORM,
+          genre: null,
+          secondaryGenres: [],
+        },
+      },
+    }));
+    const published = vi.fn(() => ({
+      data: {
+        publishReview: {
+          __typename: "Review",
+          id: "r1",
+          publishedAt: "2026-02-01T00:00:00.000Z",
+        },
+      },
+    }));
+    const onSuccess = vi.fn();
+    render(
+      <MockedProvider
+        mocks={[
+          meMock,
+          mock,
+          {
+            request: {
+              query: UPDATE_REVIEW,
+              variables: {
+                id: "r1",
+                input: {
+                  rating: 8,
+                  content: "Halfway through.",
+                  yearPlayed: new Date().getFullYear(),
+                  hoursPlayed: 12,
+                  platform: DEFAULT_PLATFORM,
+                  genre: null,
+                  secondaryGenres: [],
+                },
+              },
+            },
+            result: updated,
+          },
+          {
+            request: { query: PUBLISH_REVIEW, variables: { id: "r1" } },
+            result: published,
+          },
+        ]}
+      >
+        <AuthProvider>
+          <AddReviewForm target={{ gameId: "g1" }} onSuccess={onSuccess} />
+        </AuthProvider>
+      </MockedProvider>,
+    );
+    await waitFor(() => expect(screen.getByLabelText("Platform")).toBeTruthy());
+    fireEvent.change(screen.getByPlaceholderText(/Share your thoughts/), {
+      target: { value: "Halfway through." },
+    });
+    await waitFor(() => expect(created).toHaveBeenCalled(), { timeout: 4000 });
+
+    fireEvent.change(screen.getByLabelText("Hours played"), {
+      target: { value: "12" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Submit Review" }));
+    await waitFor(() => expect(published).toHaveBeenCalled());
+    expect(created).toHaveBeenCalledTimes(1);
+    expect(updated).toHaveBeenCalledTimes(1);
+    expect(onSuccess).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "g1" }),
+    );
   });
 });
 
@@ -199,6 +278,55 @@ describe("a draft's own page", () => {
     expect(
       screen.getByText("Add a score and hours played to publish."),
     ).toBeTruthy();
+  });
+
+  it("saves itself while being edited, with no Cancel to lose it to", async () => {
+    const updated = vi.fn(() => ({
+      data: {
+        updateReview: {
+          __typename: "Review",
+          id: "r1",
+          rating: null,
+          content: "Nearly done.",
+          yearPlayed: 2026,
+          hoursPlayed: null,
+          platform: null,
+          genre: null,
+          secondaryGenres: [],
+        },
+      },
+    }));
+    renderPage([
+      reviewMock({}),
+      {
+        request: {
+          query: UPDATE_REVIEW,
+          variables: {
+            id: "r1",
+            input: {
+              rating: null,
+              content: "Nearly done.",
+              yearPlayed: 2026,
+              hoursPlayed: null,
+              platform: null,
+              genre: null,
+              secondaryGenres: [],
+            },
+          },
+        },
+        result: updated,
+      },
+    ]);
+    fireEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    fireEvent.change(screen.getByPlaceholderText("Update your review…"), {
+      target: { value: "Nearly done." },
+    });
+    await waitFor(() => expect(updated).toHaveBeenCalled(), { timeout: 4000 });
+    await screen.findByText("Saved");
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await screen.findByText("Nearly done.");
+    expect(updated).toHaveBeenCalledTimes(1);
   });
 
   it("publishes once it is complete", async () => {

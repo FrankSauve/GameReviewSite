@@ -110,7 +110,18 @@ function write(
     const existing = await tx.review.findFirst({
       where: { userId: author.id, gameId: game.id },
     });
-    if (existing) throw badInput("You have already reviewed this game.");
+    if (existing) {
+      // A lost reply or a second tab: the draft being saved is already here.
+      if (existing.publishedAt === null && fields.publishedAt === null)
+        return {
+          game,
+          review: await tx.review.update({
+            where: { id: existing.id },
+            data: fields,
+          }),
+        };
+      throw badInput("You have already reviewed this game.");
+    }
 
     const review = await tx.review.create({
       data: {

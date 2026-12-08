@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useParams, Link } from "react-router-dom";
-import { useQuery, useMutation } from "@apollo/client/react";
+import { useApolloClient, useMutation, useQuery } from "@apollo/client/react";
 import { GET_REVIEW } from "../graphql/queries";
 import {
   CREATE_COMMENT,
@@ -10,6 +10,8 @@ import {
   UPDATE_REVIEW,
 } from "../graphql/mutations";
 import { errorMessage } from "../lib/errorMessage";
+import { useAutosave } from "../hooks/useAutosave";
+import { outlivingPage, type AutosaveStatus } from "../lib/autosave";
 import { missingToPublish } from "../lib/reviewDrafts";
 import { useAuth } from "../contexts/AuthContext";
 import { formatRating, ratingColor } from "../lib/rating";
@@ -161,6 +163,44 @@ export function ReviewDetailPage() {
   const [editGenre, setEditGenre] = useState("");
   const [editSecondaryGenres, setEditSecondaryGenres] = useState<string[]>([]);
   const [newComment, setNewComment] = useState("");
+  const client = useApolloClient();
+
+  const draftId =
+    data?.review && !data.review.publishedAt ? data.review.id : null;
+  const editHoursNum = Number(editHours);
+  const editHoursGiven =
+    editHours.trim() !== "" &&
+    Number.isFinite(editHoursNum) &&
+    editHoursNum > 0;
+  const editFields = {
+    rating: editRating,
+    content: editContent.trim(),
+    yearPlayed: editYear,
+    hoursPlayed: editHoursGiven ? snapHours(editHoursNum) : null,
+    platform: editPlatform || null,
+    genre: editGenre.trim() || null,
+    secondaryGenres: editSecondaryGenres,
+  };
+  // A draft saves itself while it is edited; a published review only when asked.
+  const editBlocked = !editContent.trim()
+    ? "a draft needs some text"
+    : editHoursGiven || editHours.trim() === ""
+      ? null
+      : "hours must be a number above 0";
+  const autosave = useAutosave(
+    draftId && editing && !editBlocked ? editFields : null,
+    async (input, urgent) => {
+      if (!draftId) return;
+      await client.mutate({
+        mutation: UPDATE_REVIEW,
+        variables: { id: draftId, input },
+        update: (cache) =>
+          void cache.evict({ id: "ROOT_QUERY", fieldName: "draftReviews" }),
+        ...(urgent ? outlivingPage(input) : {}),
+      });
+    },
+    Boolean(draftId) && editing,
+  );
 
   if (loading && !data) {
     return (
@@ -210,11 +250,6 @@ export function ReviewDetailPage() {
     setEditing(true);
   };
 
-  const editHoursNum = Number(editHours);
-  const editHoursGiven =
-    editHours.trim() !== "" &&
-    Number.isFinite(editHoursNum) &&
-    editHoursNum > 0;
   // A draft may leave the score and the hours empty; publishing asks for them.
   const editHoursValid = editHoursGiven || (isDraft && editHours.trim() === "");
   const editRatingValid = editRating !== null || isDraft;
@@ -224,21 +259,12 @@ export function ReviewDetailPage() {
 
   const handleSave = async () => {
     if (!canSave) return;
-    await updateReview({
-      variables: {
-        id: review.id,
-        input: {
-          rating: editRating,
-          content: editContent.trim(),
-          yearPlayed: editYear,
-          hoursPlayed: editHoursGiven ? snapHours(editHoursNum) : null,
-          platform: editPlatform || null,
-          genre: editGenre.trim() || null,
-          secondaryGenres: editSecondaryGenres,
-        },
-      },
-    });
+    await updateReview({ variables: { id: review.id, input: editFields } });
     setEditing(false);
+  };
+
+  const handleDone = async () => {
+    if (await autosave.flush()) setEditing(false);
   };
 
   const handleSubmitComment = (e: React.FormEvent) => {
@@ -447,21 +473,34 @@ export function ReviewDetailPage() {
                 onChange={setEditContent}
                 placeholder="Update your review…"
               />
-              <div className="flex items-center gap-2 justify-end">
-                <button
-                  onClick={() => setEditing(false)}
-                  className="btn-secondary text-meta py-1.5 px-3"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={() => void handleSave()}
-                  disabled={saving || !canSave}
-                  className="btn-primary text-meta py-1.5 px-3 disabled:opacity-50"
-                >
-                  {saving ? "Saving…" : "Save"}
-                </button>
-              </div>
+              {isDraft ? (
+                <div className="flex items-center gap-3 justify-end">
+                  <DraftStatus status={autosave.status} blocked={editBlocked} />
+                  <button
+                    onClick={() => void handleDone()}
+                    disabled={!canSave || autosave.status.kind === "saving"}
+                    className="btn-primary text-meta py-1.5 px-3 disabled:opacity-50"
+                  >
+                    Done
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 justify-end">
+                  <button
+                    onClick={() => setEditing(false)}
+                    className="btn-secondary text-meta py-1.5 px-3"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={() => void handleSave()}
+                    disabled={saving || !canSave}
+                    className="btn-primary text-meta py-1.5 px-3 disabled:opacity-50"
+                  >
+                    {saving ? "Saving…" : "Save"}
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="space-y-4">
@@ -617,6 +656,32 @@ export function ReviewDetailPage() {
         )}
       </div>
     </div>
+  );
+}
+
+function DraftStatus({
+  status,
+  blocked,
+}: {
+  status: AutosaveStatus;
+  /** Why nothing is saving now, which outranks whatever the last save said. */
+  blocked: string | null;
+}) {
+  return (
+    <span
+      aria-live="polite"
+      className={`text-micro ${blocked || status.kind === "error" ? "text-danger-text" : "text-content-subtle"}`}
+    >
+      {blocked
+        ? `Not saving: ${blocked}.`
+        : status.kind === "saving"
+          ? "Saving…"
+          : status.kind === "saved"
+            ? "Saved"
+            : status.kind === "error"
+              ? `Couldn't save: ${status.message}`
+              : "Saves as you type"}
+    </span>
   );
 }
 
